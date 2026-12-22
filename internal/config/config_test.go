@@ -173,3 +173,32 @@ func TestValidateInstanceSlug(t *testing.T) {
 		}
 	}
 }
+
+// ttl_days < 1: każdy rekord jest od razu wygasły, więc retry tym samym kluczem
+// drukuje duplikat. confirm_timeout_sec < 1: druk nigdy nie zostaje potwierdzony.
+func TestValidateRejectsNonPositiveDurations(t *testing.T) {
+	for _, bad := range []int{0, -1} {
+		c := validConfig()
+		c.IdempotencyTTLDays = bad
+		if err := c.Validate(); err == nil {
+			t.Errorf("idempotency_ttl_days=%d: Validate musi odrzucić", bad)
+		}
+		c = validConfig()
+		c.ConfirmTimeoutSec = bad
+		if err := c.Validate(); err == nil {
+			t.Errorf("confirm_timeout_sec=%d: Validate musi odrzucić", bad)
+		}
+	}
+}
+
+// Token z szablonu jest publiczny (repo). Czytany z prawdziwego szablonu, żeby
+// zmiana placeholdera nie ominęła walidacji.
+func TestValidateRejectsTemplateToken(t *testing.T) {
+	c, err := Load(filepath.Join("..", "..", "deploy", "config.json.template"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Validate(); err == nil {
+		t.Errorf("print_token=%q z szablonu: Validate musi odrzucić", c.PrintToken)
+	}
+}

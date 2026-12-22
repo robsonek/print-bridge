@@ -17,6 +17,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: 'stable'
+          check-latest: true # najnowsza łatka Go, nie wersja z cache runnera
       - name: Build
         run: |
           VERSION="${GITHUB_REF_NAME#v}"

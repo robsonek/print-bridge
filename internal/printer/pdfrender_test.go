@@ -173,6 +173,7 @@ func TestDisplayDimsMMHonorsRotate(t *testing.T) {
 type pdfPage struct {
 	w, h float64 // MediaBox w punktach
 	rot  int     // /Rotate
+	crop string  // /CropBox "x0 y0 x1 y1" ("" = brak)
 }
 
 // genPDF buduje od zera minimalny, poprawny strukturalnie PDF (z xref) —
@@ -194,9 +195,20 @@ func genPDF(t *testing.T, pages []pdfPage) []byte {
 	writeObj(fmt.Sprintf("2 0 obj\n<< /Type /Pages /Kids [%s] /Count %d >>\nendobj\n",
 		strings.Join(kids, " "), len(pages)))
 	for i, p := range pages {
-		content := "0 0 0 rg 10 10 60 40 re f\n"
-		writeObj(fmt.Sprintf("%d 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.2f %.2f] /Rotate %d /Resources << >> /Contents %d 0 R >>\nendobj\n",
-			3+2*i, p.w, p.h, p.rot, 4+2*i))
+		// Znacznik 10 pt od rogu widocznego obszaru (CropBox, a bez niego MediaBox).
+		var x0, y0 float64
+		if p.crop != "" {
+			if _, err := fmt.Sscan(p.crop, &x0, &y0); err != nil {
+				t.Fatalf("crop %q: %v", p.crop, err)
+			}
+		}
+		content := fmt.Sprintf("0 0 0 rg %g %g 60 40 re f\n", x0+10, y0+10)
+		crop := ""
+		if p.crop != "" {
+			crop = " /CropBox [" + p.crop + "]"
+		}
+		writeObj(fmt.Sprintf("%d 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.2f %.2f]%s /Rotate %d /Resources << >> /Contents %d 0 R >>\nendobj\n",
+			3+2*i, p.w, p.h, crop, p.rot, 4+2*i))
 		writeObj(fmt.Sprintf("%d 0 obj\n<< /Length %d >>\nstream\n%sendstream\nendobj\n",
 			4+2*i, len(content), content))
 	}
@@ -372,5 +384,40 @@ func TestPDFToZPLAcceptsA6WithinTolerance(t *testing.T) {
 	r := NewPDFRenderer(testRenderOpts())
 	if _, perr := r.PDFToZPL(context.Background(), pdf); perr != nil {
 		t.Fatalf("A6-sized page must pass the size guard, got: %v", perr)
+	}
+}
+
+// pdfinfo podaje rozmiar CropBoxa, a pdftoppm bez -cropbox rysuje cały
+// MediaBox: etykieta wycięta z A4 przechodziła guard i wychodziła pomniejszona.
+// Wzorzec: samodzielna strona wielkości CropBoxa z tą samą treścią musi dać
+// identyczny ZPL (rozmiar, treść i jej położenie).
+func TestPDFToZPLRendersCropBoxNotMediaBox(t *testing.T) {
+	if _, err := exec.LookPath("pdftoppm"); err != nil {
+		t.Skip("pdftoppm not installed")
+	}
+	render := func(t *testing.T, p pdfPage) string {
+		t.Helper()
+		zpl, err := NewPDFRenderer(testRenderOpts()).PDFToZPL(context.Background(), genPDF(t, []pdfPage{p}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(zpl)
+	}
+	blank := regexp.MustCompile(`\^GFA,\d+,\d+,\d+,[,:]*\^FS`)
+	for name, c := range map[string]struct{ cropped, plain pdfPage }{
+		"pionowa":    {pdfPage{w: 595, h: 842, crop: "100 100 388 676"}, pdfPage{w: 288, h: 576}},
+		"flaga 90":   {pdfPage{w: 842, h: 595, crop: "100 100 676 388", rot: 90}, pdfPage{w: 576, h: 288, rot: 90}},
+		"auto-obrót": {pdfPage{w: 842, h: 595, crop: "100 100 676 388"}, pdfPage{w: 576, h: 288}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, want := render(t, c.cropped), render(t, c.plain)
+			if blank.MatchString(want) {
+				t.Fatal("wzorzec jest pusty — test niczego nie sprawdza")
+			}
+			if got != want {
+				t.Errorf("wydruk wycinka różni się od samodzielnej strony: ^LL %v vs %v, %d vs %d B",
+					labelLengths(t, got), labelLengths(t, want), len(got), len(want))
+			}
+		})
 	}
 }

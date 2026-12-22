@@ -33,7 +33,7 @@ type fakePrinter struct {
 	resumeDeadline time.Time
 }
 
-func (f *fakePrinter) Print(ctx context.Context, _ []byte, _ int) (printer.Result, *apierr.Error) {
+func (f *fakePrinter) Print(ctx context.Context, _ []byte, _ int, _ func(printer.Result)) (printer.Result, *apierr.Error) {
 	f.submitCalls.Add(1)
 	dl, ok := ctx.Deadline()
 	f.mu.Lock()

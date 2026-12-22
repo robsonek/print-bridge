@@ -163,6 +163,9 @@ func (r *PDFRenderer) PDFToZPL(ctx context.Context, pdf []byte) ([]byte, error) 
 		path   string
 		turned bool
 	}
+	// -cropbox w obu ścieżkach: guard mierzy CropBox (pdfinfo), a pdftoppm
+	// domyślnie rysuje cały MediaBox, czyli etykieta wycięta z A4 wychodziłaby
+	// pomniejszona. Bez CropBoxa w PDF nic się nie zmienia (= MediaBox).
 	var pages []rasterPage
 	if !needPerPage {
 		outPrefix := filepath.Join(dir, "out")
@@ -170,7 +173,7 @@ func (r *PDFRenderer) PDFToZPL(ctx context.Context, pdf []byte) ([]byte, error) 
 		// so ^FO can add a left margin without clipping); -scale-to-y -1 preserves the
 		// aspect ratio. #7: NO -singlefile — one PNG per page so a multi-parcel /
 		// label+summary PDF emits one label each, never silently dropping pages.
-		args := []string{"-png", "-scale-to-x", strconv.Itoa(r.opt.RenderWidthDots), "-scale-to-y", "-1", in, outPrefix}
+		args := []string{"-png", "-cropbox", "-scale-to-x", strconv.Itoa(r.opt.RenderWidthDots), "-scale-to-y", "-1", in, outPrefix}
 		if out, err := exec.CommandContext(ctx, "pdftoppm", args...).CombinedOutput(); err != nil {
 			return nil, withPublic(toolOutcome("pdftoppm", err), fmt.Errorf("pdftoppm failed: %v: %s", err, out))
 		}
@@ -196,7 +199,7 @@ func (r *PDFRenderer) PDFToZPL(ctx context.Context, pdf []byte) ([]byte, error) 
 		for i, turned := range rotate {
 			prefix := filepath.Join(dir, fmt.Sprintf("p%d", i+1))
 			page := strconv.Itoa(i + 1)
-			args := []string{"-png", "-f", page, "-l", page}
+			args := []string{"-png", "-cropbox", "-f", page, "-l", page}
 			if turned == geoms[i].quarterTurned() {
 				args = append(args, "-scale-to-x", strconv.Itoa(r.opt.RenderWidthDots), "-scale-to-y", "-1")
 			} else {

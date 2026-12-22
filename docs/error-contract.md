@@ -1,11 +1,12 @@
 # Kontrakt HTTP print-bridge (v2)
 
-Opisuje to, co agent **v0.9.0** wysyła na drucie. Kontrakt był identyczny od
+Opisuje to, co agent **v0.9.1** wysyła na drucie. Kontrakt był identyczny od
 **v0.4.1** do **v0.7.0** (w `v0.4.1..v0.7.0` nie zmieniła się żadna emisja
 `apierr.New`/`WithDetail`, żaden kształt sukcesu ani tag JSON); v0.8.0 zmienia
 odpowiedzi `update` i `printer-reset` — każda zmiana jest oznaczona „od v0.8.0”;
 v0.9.0 zmienia wyłącznie treść `message` (bez wyjścia narzędzi i tekstu systemów
-zewnętrznych, §2) — kody, HTTP, `details` i kształty sukcesu bez zmian. Lista
+zewnętrznych, §2) — kody, HTTP, `details` i kształty sukcesu bez zmian; v0.9.1 dodaje limit
+`copies` (400 `INVALID_REQUEST`, §2.2). Lista
 zmian per wersja jest w §7. Kolumna „Od wersji” mówi, od którego wydania obowiązuje dany
 element (`git tag --contains` commitu, który go wprowadził).
 
@@ -209,7 +210,7 @@ przyjść z kilku endpointów, z różnym HTTP i raz z `details`, raz bez.
 <!-- kontrakt:emisje -->
 | Kod | Endpoint | HTTP | `details` | Od wersji | Kiedy |
 |-----|----------|------|-----------|-----------|-------|
-| `INVALID_REQUEST` | print-jobs | 400 | — | v0.1.0 | brak `Idempotency-Key`; body nie jest JSON-em albo > 20 MB; brak/zły base64 |
+| `INVALID_REQUEST` | print-jobs | 400 | — | v0.1.0 | brak `Idempotency-Key`; body nie jest JSON-em albo > 20 MB; brak/zły base64; od v0.9.1 `copies` > 10 |
 | `INVALID_REQUEST` | update | 400 | — | v0.1.0 | body nie jest JSON-em (także puste) |
 | `INVALID_REQUEST` | update | **422** | — | v0.1.0 | zły/brak `tag` (od v0.8.0 także tag bez `v`); zła instancja (nieosiągalne — slug walidowany na starcie). Do v0.7.0 także błąd po stronie agenta — od v0.8.0 to `UPDATE_FAILED` |
 | `UPDATE_FAILED` | update | **500** | `reason`: string | v0.8.0 | aktualizator nie wystartował z winy agenta: log, blokada albo start procesu |
@@ -384,6 +385,7 @@ Uwaga: body > 20 MB to **nie** jest N8 — daje kopertę 400 `INVALID_REQUEST`
   zmianą zostają (tekst firmware'u/CUPS, nie dokumentu): `details.panel_state`,
   `panel_before` w 200 resetu oraz pola health `reach_error`, `host_status`,
   `host_status_2`, `host_status_error`, `cups_reasons`, `cups_error`.
+- **v0.9.1** — `copies` > 10 na `print-jobs`: dotąd bez limitu → 400 `INVALID_REQUEST`, nic nie zostaje wydrukowane. `copies` < 1 nadal znaczy 1. Reszta kontraktu bez zmian.
 - Agent < v0.4.0: brak `printer-reset` (żądanie daje N1 — 404 `text/plain`),
   brak `PRINTER_BUSY`, `watchdog_*` w health i `details.panel_state`.
 - Agent < v0.4.1: brak `PRINT_UNCONFIRMED` (§4).

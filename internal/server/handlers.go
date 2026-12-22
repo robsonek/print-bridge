@@ -30,7 +30,7 @@ type Store interface {
 }
 
 type PrintService interface {
-	Print(ctx context.Context, data []byte, copies int) (printer.Result, *apierr.Error)
+	Print(ctx context.Context, data []byte, copies int, onSubmitted func(printer.Result)) (printer.Result, *apierr.Error)
 	ResumeJob(ctx context.Context, jobID int) (printer.Result, *apierr.Error)
 }
 
@@ -79,6 +79,11 @@ func (h *Handlers) printContext(r *http.Request) (context.Context, context.Cance
 // headroom while preventing a base64-amplification DoS (decoded payload then
 // expanded again by poppler -> ZPL) from exhausting a small warehouse VM's RAM.
 const maxBodyBytes = 20 << 20 // 20 MB
+
+// maxCopies: kopie to powielony strumień ZPL w pamięci (buildSubmitPayload), więc
+// pomyłka klienta zużywałaby RAM i rolkę etykiet, a skrajna wartość kończyła się
+// paniką bytes.Repeat.
+const maxCopies = 10
 
 type printJobRequest struct {
 	LabelBase64 string `json:"label_base64"`
@@ -173,19 +178,23 @@ func (h *Handlers) PrintJobs(w http.ResponseWriter, r *http.Request) {
 	if copies < 1 {
 		copies = 1
 	}
+	if copies > maxCopies {
+		writeError(w, apierr.New(apierr.CodeInvalidRequest, "copies exceeds the limit of "+strconv.Itoa(maxCopies), http.StatusBadRequest))
+		return
+	}
 
 	ctx, cancel := h.printContext(r) // #27: bound exec lp + poll/verify with a budget
 	defer cancel()
-	res, perr := h.Printer.Print(ctx, data, copies)
-	// Persist the cups job id whenever Print surfaced one — including post-submit
-	// error paths (#4,#11). The Result carries the job id even on a retryable error
-	// after a successful Submit, so a retry with this key RESUMES the existing job
-	// (ResumeJob above) instead of resubmitting => no duplicate label.
+	res, perr := h.Printer.Print(ctx, data, copies, func(submitted printer.Result) {
+		h.persistPending(key, submitted, nil)
+	})
+	// Drugi zapis po druku: dopisuje fault (persistPending) i ponawia zapis, gdyby
+	// ten po Submit padł. Retry z tym kluczem WZNAWIA job (ResumeJob wyżej), także
+	// po błędzie po wysłaniu (#4,#11).
 	//
 	// ACCEPTED RESIDUAL: a sub-second crash window remains between the lp Submit
-	// inside Print() and this SavePending. It cannot be closed without a pre-submit
-	// marker (a much larger change); this fix already eliminates the 30s polling
-	// window and the concurrency window, which were the dominant duplicate vectors.
+	// inside Print() and the onSubmitted SavePending. It cannot be closed without a
+	// pre-submit marker (a much larger change).
 	h.persistPending(key, res, perr)
 	h.finish(w, key, res, perr)
 }

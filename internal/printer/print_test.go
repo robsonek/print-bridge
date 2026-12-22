@@ -72,7 +72,7 @@ func newPrinter(f *fakeBackend) *Printer {
 func TestPrintZPLHappyPath(t *testing.T) {
 	f := &fakeBackend{reachable: true, states: []int{JobProcessing, JobCompleted}, hs: HostStatus{}, hsOK: true}
 	p := newPrinter(f)
-	res, e := p.Print(context.Background(), []byte("^XADATA^XZ"), 1)
+	res, e := p.Print(context.Background(), []byte("^XADATA^XZ"), 1, nil)
 	if e != nil {
 		t.Fatalf("unexpected error: %v", e)
 	}
@@ -87,7 +87,7 @@ func TestPrintZPLHappyPath(t *testing.T) {
 func TestPrintPDFRenders(t *testing.T) {
 	f := &fakeBackend{reachable: true, states: []int{JobCompleted}, hsOK: true, rendered: []byte("^XAGF^XZ")}
 	p := newPrinter(f)
-	res, e := p.Print(context.Background(), []byte("%PDF-1.4 ..."), 1)
+	res, e := p.Print(context.Background(), []byte("%PDF-1.4 ..."), 1, nil)
 	if e != nil {
 		t.Fatalf("err: %v", e)
 	}
@@ -101,7 +101,7 @@ func TestPrintPDFRenders(t *testing.T) {
 
 func TestPrintUnsupportedFormat(t *testing.T) {
 	p := newPrinter(&fakeBackend{reachable: true})
-	_, e := p.Print(context.Background(), []byte("garbage"), 1)
+	_, e := p.Print(context.Background(), []byte("garbage"), 1, nil)
 	if e == nil || e.Code != apierr.CodeUnsupportedFormat {
 		t.Fatalf("want UNSUPPORTED_FORMAT, got %v", e)
 	}
@@ -109,7 +109,7 @@ func TestPrintUnsupportedFormat(t *testing.T) {
 
 func TestPrintOffline(t *testing.T) {
 	p := newPrinter(&fakeBackend{reachable: false})
-	_, e := p.Print(context.Background(), []byte("^XA^XZ"), 1)
+	_, e := p.Print(context.Background(), []byte("^XA^XZ"), 1, nil)
 	if e == nil || e.Code != apierr.CodePrinterOffline {
 		t.Fatalf("want PRINTER_OFFLINE, got %v", e)
 	}
@@ -117,7 +117,7 @@ func TestPrintOffline(t *testing.T) {
 
 func TestPrintQueuePaused(t *testing.T) {
 	p := newPrinter(&fakeBackend{reachable: true, paused: true})
-	_, e := p.Print(context.Background(), []byte("^XA^XZ"), 1)
+	_, e := p.Print(context.Background(), []byte("^XA^XZ"), 1, nil)
 	if e == nil || e.Code != apierr.CodeQueuePaused {
 		t.Fatalf("want QUEUE_PAUSED, got %v", e)
 	}
@@ -126,7 +126,7 @@ func TestPrintQueuePaused(t *testing.T) {
 func TestPrintTimeout(t *testing.T) {
 	f := &fakeBackend{reachable: true, states: []int{JobProcessing}, hsOK: true}
 	p := newPrinter(f)
-	_, e := p.Print(context.Background(), []byte("^XA^XZ"), 1)
+	_, e := p.Print(context.Background(), []byte("^XA^XZ"), 1, nil)
 	if e == nil || e.Code != apierr.CodePrintTimeout {
 		t.Fatalf("want PRINT_TIMEOUT, got %v", e)
 	}
@@ -139,7 +139,7 @@ func TestPrintTimeout(t *testing.T) {
 func TestPrintConfirmTimeoutScalesWithLabelCount(t *testing.T) {
 	f := &fakeBackend{reachable: true, states: []int{JobProcessing}, hsOK: true}
 	p := newPrinter(f) // ConfirmTimeoutPolls=5
-	_, e := p.Print(context.Background(), []byte("^XAa^XZ^XAb^XZ"), 1)
+	_, e := p.Print(context.Background(), []byte("^XAa^XZ^XAb^XZ"), 1, nil)
 	if e == nil || e.Code != apierr.CodePrintTimeout {
 		t.Fatalf("want PRINT_TIMEOUT, got %v", e)
 	}
@@ -151,7 +151,7 @@ func TestPrintConfirmTimeoutScalesWithLabelCount(t *testing.T) {
 func TestPrintSingleLabelUsesBaseTimeout(t *testing.T) {
 	f := &fakeBackend{reachable: true, states: []int{JobProcessing}, hsOK: true}
 	p := newPrinter(f) // ConfirmTimeoutPolls=5
-	_, _ = p.Print(context.Background(), []byte("^XA^XZ"), 1)
+	_, _ = p.Print(context.Background(), []byte("^XA^XZ"), 1, nil)
 	if f.pollCalls != 5 { // base 5 * 1 label
 		t.Errorf("1-label job must poll base=5 times, got %d", f.pollCalls)
 	}
@@ -160,7 +160,7 @@ func TestPrintSingleLabelUsesBaseTimeout(t *testing.T) {
 func TestPrintPaperOutAfterCompletion(t *testing.T) {
 	f := &fakeBackend{reachable: true, states: []int{JobCompleted}, hs: HostStatus{PaperOut: true}, hsOK: true}
 	p := newPrinter(f)
-	_, e := p.Print(context.Background(), []byte("^XA^XZ"), 1)
+	_, e := p.Print(context.Background(), []byte("^XA^XZ"), 1, nil)
 	if e == nil || e.Code != apierr.CodeOutOfPaper {
 		t.Fatalf("want PRINTER_OUT_OF_PAPER, got %v", e)
 	}
@@ -172,7 +172,7 @@ func TestPrintHSUnsupportedDegradesToPrinted(t *testing.T) {
 	// "printed". This is the ONLY case that may degrade.
 	f := &fakeBackend{reachable: true, states: []int{JobCompleted}, hsOK: false, hsErr: nil}
 	p := newPrinter(f)
-	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1)
+	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1, nil)
 	if e != nil {
 		t.Fatalf("degrade should yield printed, got err %v", e)
 	}
@@ -188,7 +188,7 @@ func TestPrintHSUnsupportedDegradesToPrinted(t *testing.T) {
 func TestPrintHSTransportErrorIsPrinterOffline(t *testing.T) {
 	f := &fakeBackend{reachable: true, states: []int{JobCompleted}, hsOK: false, hsErr: errors.New("dial timeout")}
 	p := newPrinter(f)
-	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1)
+	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1, nil)
 	if e == nil || e.Code != apierr.CodePrinterOffline {
 		t.Fatalf("want PRINTER_OFFLINE on ~HS transport error, got err=%v", e)
 	}
@@ -211,7 +211,7 @@ func TestPrintProcessingStoppedKeepsPolling(t *testing.T) {
 		hsOK:      true,
 	}
 	p := newPrinter(f)
-	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1)
+	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1, nil)
 	if e != nil {
 		t.Fatalf("state 6 must not abort; want printed, got err %v", e)
 	}
@@ -231,7 +231,7 @@ func TestPrintPendingHeldReturnsQueuePausedFast(t *testing.T) {
 		hsOK:      true,
 	}
 	p := newPrinter(f) // ConfirmTimeoutPolls=5
-	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1)
+	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1, nil)
 	if e == nil || e.Code != apierr.CodeQueuePaused {
 		t.Fatalf("want QUEUE_PAUSED on pending-held, got err=%v", e)
 	}
@@ -311,7 +311,7 @@ func TestPollGenericJobStateErrorStaysCUPSUnavailable(t *testing.T) {
 func TestPrintProcessingStoppedExhaustsToTimeout(t *testing.T) {
 	f := &fakeBackend{reachable: true, states: []int{JobProcessingStopped}, hsOK: true}
 	p := newPrinter(f)
-	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1)
+	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1, nil)
 	if e == nil || e.Code != apierr.CodePrintTimeout {
 		t.Fatalf("want PRINT_TIMEOUT when stop persists, got err=%v", e)
 	}
@@ -323,7 +323,7 @@ func TestPrintProcessingStoppedExhaustsToTimeout(t *testing.T) {
 func TestPrintAborted(t *testing.T) {
 	f := &fakeBackend{reachable: true, states: []int{JobAborted}, hsOK: true}
 	p := newPrinter(f)
-	_, e := p.Print(context.Background(), []byte("^XA^XZ"), 1)
+	_, e := p.Print(context.Background(), []byte("^XA^XZ"), 1, nil)
 	if e == nil || e.Code != apierr.CodeCUPSUnavailable {
 		t.Fatalf("want CUPS_UNAVAILABLE on abort, got %v", e)
 	}
@@ -335,7 +335,7 @@ func TestPrintAborted(t *testing.T) {
 func TestPrintTimeoutCarriesCUPSJobID(t *testing.T) {
 	f := &fakeBackend{reachable: true, states: []int{JobProcessing}, hsOK: true}
 	p := newPrinter(f)
-	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1)
+	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1, nil)
 	if e == nil || e.Code != apierr.CodePrintTimeout {
 		t.Fatalf("want PRINT_TIMEOUT, got %v", e)
 	}
@@ -347,7 +347,7 @@ func TestPrintTimeoutCarriesCUPSJobID(t *testing.T) {
 func TestPrintAbortCarriesCUPSJobID(t *testing.T) {
 	f := &fakeBackend{reachable: true, states: []int{JobAborted}, hsOK: true}
 	p := newPrinter(f)
-	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1)
+	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1, nil)
 	if e == nil || e.Code != apierr.CodeCUPSUnavailable {
 		t.Fatalf("want CUPS_UNAVAILABLE, got %v", e)
 	}
@@ -359,7 +359,7 @@ func TestPrintAbortCarriesCUPSJobID(t *testing.T) {
 func TestPrintPaperOutCarriesCUPSJobID(t *testing.T) {
 	f := &fakeBackend{reachable: true, states: []int{JobCompleted}, hs: HostStatus{PaperOut: true}, hsOK: true}
 	p := newPrinter(f)
-	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1)
+	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1, nil)
 	if e == nil || e.Code != apierr.CodeOutOfPaper {
 		t.Fatalf("want PRINTER_OUT_OF_PAPER, got %v", e)
 	}
@@ -373,7 +373,7 @@ func TestPrintPaperOutCarriesCUPSJobID(t *testing.T) {
 func TestPrintSubmitFailureNoCUPSJobID(t *testing.T) {
 	f := &fakeBackend{reachable: true, submitErr: errors.New("lp boom")}
 	p := newPrinter(f)
-	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1)
+	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1, nil)
 	if e == nil || e.Code != apierr.CodeCUPSUnavailable {
 		t.Fatalf("want CUPS_UNAVAILABLE on submit failure, got %v", e)
 	}
@@ -398,7 +398,7 @@ func TestVerifyWaitsForPhysicalDrain(t *testing.T) {
 		},
 	}
 	p := newPrinter(f)
-	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1)
+	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1, nil)
 	if e != nil {
 		t.Fatalf("drain ending idle must yield printed, got err %v", e)
 	}
@@ -425,7 +425,7 @@ func TestVerifyTransportErrorDuringDrainIsBusyNotOffline(t *testing.T) {
 		},
 	}
 	p := newPrinter(f)
-	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1)
+	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1, nil)
 	if e != nil {
 		t.Fatalf("transient ~HS errors during drain must retry, got err %v", e)
 	}
@@ -442,7 +442,7 @@ func TestVerifyStillDrainingAtBudgetIsPrintTimeout(t *testing.T) {
 		hsSeq: []hsResp{{hs: HostStatus{QueuedFormats: 1}, ok: true}},
 	}
 	p := newPrinter(f)
-	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1)
+	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1, nil)
 	if e == nil || e.Code != apierr.CodePrintTimeout {
 		t.Fatalf("still-draining at budget end must be PRINT_TIMEOUT (retryable, resume re-verifies), got %v", e)
 	}
@@ -461,7 +461,7 @@ func TestVerifyHeadOpenFailsFast(t *testing.T) {
 		hsOK:      true,
 	}
 	p := newPrinter(f)
-	_, e := p.Print(context.Background(), []byte("^XA^XZ"), 1)
+	_, e := p.Print(context.Background(), []byte("^XA^XZ"), 1, nil)
 	if e == nil || e.Code != apierr.CodePrinterOffline {
 		t.Fatalf("head-open must be a fault (PRINTER_OFFLINE), got %v", e)
 	}
@@ -485,7 +485,7 @@ func TestVerifyWaitsForBatchCountdown(t *testing.T) {
 		},
 	}
 	p := newPrinter(f)
-	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1)
+	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1, nil)
 	if e != nil {
 		t.Fatalf("batch countdown ending at 0 must yield printed, got err %v", e)
 	}
@@ -507,7 +507,7 @@ func TestVerifyIgnoresMediaOdometerInBatchField(t *testing.T) {
 		hsOK:      true,
 	}
 	p := newPrinter(f)
-	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1)
+	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1, nil)
 	if e != nil {
 		t.Fatalf("odometer leak must not block printed, got err %v", e)
 	}
@@ -530,7 +530,7 @@ func TestVerifyUnhealthyCombinationsNeverPrinted(t *testing.T) {
 			want = apierr.CodeQueuePaused
 		}
 		res, e := newPrinter(&fakeBackend{reachable: true, states: []int{JobCompleted}, hs: hs, hsOK: true}).
-			Print(context.Background(), []byte("^XA^XZ"), 1)
+			Print(context.Background(), []byte("^XA^XZ"), 1, nil)
 		if e == nil || e.Code != want || res.Status == "printed" {
 			t.Errorf("%+v: res=%+v e=%v, want %s", hs, res, e, want)
 		}
@@ -565,7 +565,7 @@ func TestVerifyEveryHealthyFaultHasDedicatedCase(t *testing.T) {
 			}
 			unhealthy++
 			_, e := newPrinter(&fakeBackend{reachable: true, states: []int{JobCompleted}, hs: hs, hsOK: true}).
-				Print(context.Background(), []byte("^XA^XZ"), 1)
+				Print(context.Background(), []byte("^XA^XZ"), 1, nil)
 			if e == nil {
 				t.Errorf("%s=%v: Healthy()==false, a verify() zwróciło printed", typ.Field(i).Name, v)
 			} else if e.Message == "printer fault (~HS)" {

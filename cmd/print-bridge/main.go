@@ -114,7 +114,7 @@ func main() {
 		// its own clean retryable error before the raw connection is guillotined,
 		// while still exceeding the healthy poll loop's nominal ConfirmTimeoutSec
 		// (×1s PollInterval) budget so a slow-but-healthy print is never cut off.
-		ConfirmTimeout: time.Duration(cfg.ConfirmTimeoutSec+55) * time.Second,
+		ConfirmTimeout: printBudget(cfg.ConfirmTimeoutSec),
 		// U3 (od v0.8.0): reset bez budżetu potrafił trwać ~176 s, dłużej niż
 		// WriteTimeout — patrz resetBudget.
 		ResetTimeout: resetBudget(cfg.ConfirmTimeoutSec),
@@ -160,10 +160,10 @@ func main() {
 		log.Printf("shutdown signal received, draining in-flight requests...")
 	}
 
-	// Give in-flight polls (up to ConfirmTimeoutSec) time to reach SaveTerminal
+	// Give in-flight prints (up to printBudget) time to reach SaveTerminal
 	// before the DB closes. srv.Shutdown waits for active handlers without
 	// cancelling their contexts, so a confirming print finishes cleanly.
-	shutCtx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.ConfirmTimeoutSec+5)*time.Second)
+	shutCtx, cancel := context.WithTimeout(context.Background(), shutdownBudget(cfg.ConfirmTimeoutSec))
 	defer cancel()
 	if err := srv.Shutdown(shutCtx); err != nil {
 		log.Printf("graceful shutdown timed out: %v", err)
@@ -191,6 +191,18 @@ func writeTimeout(confirmTimeoutSec int) time.Duration {
 // domyślnego client_timeout klienta (120 s).
 func resetBudget(confirmTimeoutSec int) time.Duration {
 	return min(writeTimeout(confirmTimeoutSec)-10*time.Second, 100*time.Second)
+}
+
+// printBudget: górny limit całego druku — uzasadnienie przy ConfirmTimeout w main().
+func printBudget(confirmTimeoutSec int) time.Duration {
+	return time.Duration(confirmTimeoutSec+55) * time.Second
+}
+
+// shutdownBudget: druk w toku dostaje cały swój budżet + 2 s na zapis wyniku.
+// Sufit 87 s zostawia zapas przed SIGKILL-em systemd (TimeoutStopSec domyślnie
+// 90 s), żeby baza zamknęła się czysto; ucięty druk ma już zapisany job id.
+func shutdownBudget(confirmTimeoutSec int) time.Duration {
+	return min(printBudget(confirmTimeoutSec)+2*time.Second, 87*time.Second)
 }
 
 type hostStatusProbe interface {

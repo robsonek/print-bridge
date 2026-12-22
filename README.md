@@ -10,6 +10,7 @@ przez ZPL `~HS`.
 ## Endpointy
 - `POST /api/v1/print-jobs` — `X-Print-Token` + `Idempotency-Key`; body
   `{label_base64|pdf_base64, copies, format?, external_reference?}`.
+  `copies` najwyżej 10 (od v0.9.1).
   `status:"printed"` = ostatnia etykieta fizycznie wyszła (drain-poll `~HS`;
   drukarka bez zrozumiałego `~HS` — best-effort po samym CUPS,
   `docs/error-contract.md` §4);
@@ -78,7 +79,8 @@ instalacji `config.json` jest seedowany automatycznie: `printer_ip` i
 przekaż go orchestratorowi); ponowna instalacja NIE rusza istniejącego
 configu. Config jest walidowany na starcie (m.in. `render_threshold` 0-255 —
 wartość spoza zakresu owijała się przez uint8 i drukowała PUSTE etykiety;
-`listen_port` 1-65535). Przed produkcją `ufw allow ssh && ufw enable`.
+`listen_port` 1-65535; od v0.9.1 także `idempotency_ttl_days` i
+`confirm_timeout_sec` ≥ 1 oraz `print_token` inny niż placeholder z szablonu). Przed produkcją `ufw allow ssh && ufw enable`.
 Aktualizacja ręczna: `sudo update-bridge.sh <tag>`. Patrz `deploy/`.
 
 ## Druga drukarka na tej samej VM
