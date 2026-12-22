@@ -1,0 +1,61 @@
+name: release
+on:
+  push:
+    tags: ['v*']
+jobs:
+  # Matrix builds ONLY produce per-arch tarballs as artifacts. Publishing is a
+  # single downstream job — previously the release step ran inside the matrix,
+  # so action-gh-release fired once per arch and `generate_release_notes`
+  # appended the notes twice (duplicated "What's Changed" in every release).
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: 'stable'
+          check-latest: true # najnowsza łatka Go, nie wersja z cache runnera
+      - name: Install poppler (for renderer tests)
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      # Bramka wydania: testy i znane luki w Go sprawdzane przed budową paczki.
+      - run: go test ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - name: Build
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          CGO_ENABLED=0 GOOS=linux GOARCH=${{ matrix.arch }} \
+            go build -ldflags "-X github.com/robsonek/print-bridge/internal/version.Version=${VERSION}" \
+            -o print-bridge ./cmd/print-bridge
+          CGO_ENABLED=0 GOOS=linux GOARCH=${{ matrix.arch }} \
+            go build -o lpdpaced ./cmd/lpdpaced
+          TARBALL="print-bridge-${VERSION}-linux-${{ matrix.arch }}.tar.gz"
+          cp deploy/print-bridge.service deploy/install-debian.sh deploy/update-bridge.sh deploy/config.json.template .
+          tar -czf "$TARBALL" print-bridge lpdpaced print-bridge.service install-debian.sh update-bridge.sh config.json.template
+          sha256sum "$TARBALL" > "$TARBALL.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.arch }}
+          path: |
+            print-bridge-*.tar.gz
+            print-bridge-*.tar.gz.sha256
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            dist/print-bridge-*.tar.gz
+            dist/print-bridge-*.tar.gz.sha256
+          generate_release_notes: true
