@@ -105,6 +105,24 @@ func (s *Store) Get(key string) (Record, bool, error) {
 	return r, true, nil
 }
 
+// CheckWritable wykonuje prawdziwy zapis (wstaw i usuń w jednej transakcji). Pełny
+// dysk albo baza tylko do odczytu wychodzą przed drukiem, a nie po nim.
+func (s *Store) CheckWritable() error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() // po Commit bez skutku
+	const probe = "\x00writable-probe"
+	if _, err := tx.Exec(`INSERT OR REPLACE INTO idempotency(key, created_at) VALUES(?, '')`, probe); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM idempotency WHERE key = ?`, probe); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (s *Store) remove(key string) error {
 	_, err := s.db.Exec(`DELETE FROM idempotency WHERE key = ?`, key)
 	return err

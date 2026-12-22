@@ -1,6 +1,9 @@
 package server
 
-import "sync"
+import (
+	"context"
+	"sync"
+)
 
 // KeyLock provides per-key mutual exclusion so concurrent requests carrying the
 // same Idempotency-Key are serialized end-to-end (Get -> resume/print -> persist).
@@ -17,7 +20,7 @@ type KeyLock struct {
 }
 
 type keyEntry struct {
-	mu       sync.Mutex
+	sem      chan struct{} // cap 1; kanał zamiast mutexu, by czekanie kończył ctx
 	refCount int
 }
 
@@ -30,26 +33,30 @@ func NewKeyLock() *KeyLock {
 // returned function MUST be called exactly once (typically via defer). Entries
 // are reference-counted and removed from the map once no caller holds them, so
 // the map does not grow unbounded across distinct keys.
-func (k *KeyLock) Lock(key string) func() {
+// ok=false: ctx skończył się przed zdobyciem blokady (unlock jest wtedy nil).
+func (k *KeyLock) Lock(ctx context.Context, key string) (unlock func(), ok bool) {
 	k.mu.Lock()
-	e, ok := k.locks[key]
-	if !ok {
-		e = &keyEntry{}
+	e, found := k.locks[key]
+	if !found {
+		e = &keyEntry{sem: make(chan struct{}, 1)}
 		k.locks[key] = e
 	}
 	e.refCount++
 	k.mu.Unlock()
 
-	e.mu.Lock()
-
-	return func() {
-		e.mu.Unlock()
-
+	release := func() {
 		k.mu.Lock()
 		e.refCount--
 		if e.refCount == 0 {
 			delete(k.locks, key)
 		}
 		k.mu.Unlock()
+	}
+	select {
+	case e.sem <- struct{}{}:
+		return func() { <-e.sem; release() }, true
+	case <-ctx.Done():
+		release()
+		return nil, false
 	}
 }

@@ -2,9 +2,12 @@ package printer
 
 import (
 	"context"
+	"errors"
 	"log"
 	"sync"
 	"time"
+
+	"github.com/robsonek/print-bridge/internal/apierr"
 )
 
 // Watchdog auto-recovers the wedged-~HS state observed on hardware
@@ -98,6 +101,10 @@ func (w *Watchdog) Tick(ctx context.Context) {
 
 	log.Printf("watchdog: ~HS martwe od %d sond, panel Ready — auto-reset print-servera", fails)
 	out, rerr := w.ResetFn(ctx)
+	var ae *apierr.Error
+	if errors.As(rerr, &ae) && ae.Code == apierr.CodePrinterBusy {
+		return // druk w toku: nic nie wysłano, więc bez MinGap — następny tick spróbuje znów
+	}
 
 	w.mu.Lock()
 	w.lastReset = time.Now()

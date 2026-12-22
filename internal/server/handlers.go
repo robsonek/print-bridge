@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/robsonek/print-bridge/internal/apierr"
@@ -25,6 +26,7 @@ type StoreRecord struct {
 
 type Store interface {
 	Get(key string) (StoreRecord, bool, error)
+	CheckWritable() error
 	SavePending(key, cupsJobID, fault string) error
 	SaveTerminal(key, responseJSON string) error
 }
@@ -38,8 +40,11 @@ type Handlers struct {
 	Printer PrintService
 	Store   Store
 	KeyLock *KeyLock
-	Health  func(context.Context) (int, any)
-	Updater func(tag string) error
+	unsaved unsavedRecords
+	// UnsavedTTL = idempotency_ttl_days; 0 = bez wygasania.
+	UnsavedTTL time.Duration
+	Health     func(context.Context) (int, any)
+	Updater    func(tag string) error
 	// Resetter wykonuje recovery print-servera (function.cgi?func=reset z
 	// guardem "nie w trakcie druku") — patrz printer.PrinterResetter.
 	Resetter func(context.Context) (printer.ResetOutcome, *apierr.Error)
@@ -101,12 +106,21 @@ func (h *Handlers) PrintJobs(w http.ResponseWriter, r *http.Request) {
 	// Per-key lock (#3,#5): serialize the whole Get -> resume/print -> persist
 	// flow for concurrent requests sharing this Idempotency-Key, so two parallel
 	// requests cannot both fall through to a fresh Submit and double-print.
-	unlock := h.KeyLock.Lock(key)
+	//
+	// Jeden budżet od wejścia do handlera: WriteTimeout też biegnie od początku
+	// żądania, więc czekanie na blokadę i odczyt body muszą się w nim mieścić.
+	ctx, cancel := h.printContext(r)
+	defer cancel()
+	unlock, ok := h.KeyLock.Lock(ctx, key)
+	if !ok {
+		writeError(w, apierr.New(apierr.CodePrintTimeout, "another request with this Idempotency-Key is still in progress; retry", http.StatusServiceUnavailable))
+		return
+	}
 	defer unlock()
 
 	// Resume-by-key. Distinguish store-error (#13: must NOT print, refuse and let
 	// the caller retry) from a genuine miss (safe to do a fresh print).
-	rec, found, err := h.Store.Get(key)
+	rec, found, err := h.lookup(key)
 	if err != nil {
 		log.Printf("idempotency Get failed for key %q: %v", key, err)
 		// Pending row may already carry a submitted job; a fresh print could
@@ -146,8 +160,6 @@ func (h *Handlers) PrintJobs(w http.ResponseWriter, r *http.Request) {
 			writeError(w, apierr.New(apierr.CodeBridgeRestarting, "pending job has no resumable cups_job_id", http.StatusServiceUnavailable))
 			return
 		}
-		ctx, cancel := h.printContext(r) // #27: bound the resume/poll budget
-		defer cancel()
 		res, perr := h.Printer.ResumeJob(ctx, jobID)
 		h.persistPending(key, res, perr)
 		h.finish(w, key, res, perr)
@@ -181,8 +193,13 @@ func (h *Handlers) PrintJobs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := h.printContext(r) // #27: bound exec lp + poll/verify with a budget
-	defer cancel()
+	// Bez działającego zapisu nie drukujemy: po restarcie nic nie chroniłoby
+	// przed duplikatem.
+	if err := h.Store.CheckWritable(); err != nil {
+		log.Printf("idempotency store not writable, refusing to print key=%q: %v", key, err)
+		writeError(w, apierr.New(apierr.CodeBridgeRestarting, "idempotency store not writable, nothing was printed; retry", http.StatusServiceUnavailable))
+		return
+	}
 	res, perr := h.Printer.Print(ctx, data, copies, func(submitted printer.Result) {
 		h.persistPending(key, submitted, nil)
 	})
@@ -210,8 +227,66 @@ func (h *Handlers) persistPending(key string, res printer.Result, perr *apierr.E
 		fault = string(perr.Code)
 	}
 	if err := h.Store.SavePending(key, res.CUPSJobID, fault); err != nil {
-		log.Printf("idempotency SavePending key=%q job=%q failed: %v", key, res.CUPSJobID, err)
+		log.Printf("idempotency SavePending key=%q job=%q failed, kept in memory: %v", key, res.CUPSJobID, err)
+		h.unsaved.put(key, StoreRecord{CUPSJobID: res.CUPSJobID, Fault: fault})
+		return
 	}
+	h.unsaved.drop(key)
+}
+
+// lookup: rekord z pamięci (zapis do bazy padł) wygrywa z bazą, bo jest nowszy.
+// Przy okazji ponawia jego zapis.
+func (h *Handlers) lookup(key string) (StoreRecord, bool, error) {
+	rec, ok := h.unsaved.get(key, h.UnsavedTTL)
+	if !ok {
+		return h.Store.Get(key)
+	}
+	if err := h.Store.SavePending(key, rec.CUPSJobID, rec.Fault); err == nil {
+		h.unsaved.drop(key)
+	}
+	return rec, true, nil
+}
+
+// unsavedRecords trzyma rekordy, których baza nie przyjęła, do udanego zapisu.
+// Bez nich retry nie znałby wysłanego joba (duplikat) albo faultu (fałszywe printed).
+type unsavedRecords struct {
+	mu sync.Mutex
+	m  map[string]unsavedRecord
+}
+
+type unsavedRecord struct {
+	StoreRecord
+	at time.Time // pierwszy nieudany zapis
+}
+
+func (u *unsavedRecords) get(key string, ttl time.Duration) (StoreRecord, bool) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	r, ok := u.m[key]
+	if ok && ttl > 0 && time.Since(r.at) > ttl {
+		delete(u.m, key)
+		return StoreRecord{}, false
+	}
+	return r.StoreRecord, ok
+}
+
+func (u *unsavedRecords) put(key string, r StoreRecord) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.m == nil {
+		u.m = map[string]unsavedRecord{}
+	}
+	at := time.Now()
+	if old, ok := u.m[key]; ok {
+		at = old.at
+	}
+	u.m[key] = unsavedRecord{StoreRecord: r, at: at}
+}
+
+func (u *unsavedRecords) drop(key string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	delete(u.m, key)
 }
 
 func (h *Handlers) finish(w http.ResponseWriter, key string, res printer.Result, perr *apierr.Error) {
@@ -225,6 +300,8 @@ func (h *Handlers) finish(w http.ResponseWriter, key string, res printer.Result,
 	// reprint, so returning success here is correct.
 	if err := h.Store.SaveTerminal(key, string(body)); err != nil {
 		log.Printf("idempotency SaveTerminal key=%q failed: %v", key, err)
+	} else {
+		h.unsaved.drop(key)
 	}
 	writeJSON(w, http.StatusOK, res)
 }

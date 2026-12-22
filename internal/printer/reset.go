@@ -33,6 +33,7 @@ type PrinterResetter struct {
 	Panel        PanelAPI
 	Probe        Prober        // best-effort ~HS check po resecie
 	PollInterval time.Duration // odstęp poll'a po resecie; 0 tylko w testach
+	Gate         *ActivityGate // wspólna z Printer; nil = bez bramki
 	MaxPolls     int           // ile prób czekania aż panel wróci do Ready
 
 	// print-server jest jednowątkowy — serializuj resety. Semafor zamiast
@@ -110,6 +111,10 @@ func (r *PrinterResetter) Reset(ctx context.Context) (ResetOutcome, *apierr.Erro
 		return ResetOutcome{}, timeoutError(ctx, false)
 	}
 
+	// Bramka przed odczytem panelu: od teraz nie wejdzie żaden nowy druk.
+	printing, endReset := r.Gate.beginReset()
+	defer endReset()
+
 	before, err := r.Panel.Status(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -119,7 +124,9 @@ func (r *PrinterResetter) Reset(ctx context.Context) (ResetOutcome, *apierr.Erro
 		return ResetOutcome{}, apierr.New(apierr.CodePrinterOffline,
 			publicMessage("panel drukarki (status.cgi) niedostępny", err), 503)
 	}
-	if before.Printing() {
+	// Druk w toku blokuje reset także przed ruszeniem silnika (panel Ready). Wyjątek:
+	// panel zgłasza fault — wtedy druk stoi, a reset jest właśnie po to.
+	if before.Printing() || (printing && !before.Fault()) {
 		return ResetOutcome{}, apierr.New(apierr.CodePrinterBusy,
 			"druk w toku — reset przerwałby aktywny batch; spróbuj po zakończeniu", 409)
 	}

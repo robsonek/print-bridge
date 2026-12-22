@@ -18,6 +18,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"regexp"
@@ -150,6 +151,12 @@ func (s *Spawner) Start(tag string) error {
 		s.dropPending()
 		return &StartError{ReasonSpawnFailed, fmt.Errorf("start %s: %w", sudo, err)}
 	}
+	// Zbierz proces po zakończeniu, inaczej zostaje zombie do restartu agenta.
+	go func() {
+		if err := cmd.Wait(); err != nil {
+			log.Printf("admin/update: updater process: %v (details in %s)", err, s.LogPath)
+		}
+	}()
 	return nil
 }
 

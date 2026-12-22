@@ -36,6 +36,7 @@ type Printer struct {
 	Render              Renderer
 	PollInterval        time.Duration
 	ConfirmTimeoutPolls int
+	Gate                *ActivityGate // wspólna z PrinterResetter; nil = bez bramki
 }
 
 type Result struct {
@@ -67,6 +68,11 @@ func (p *Printer) Print(ctx context.Context, data []byte, copies int, onSubmitte
 		return Result{}, apierr.New(apierr.CodeUnsupportedFormat, "payload is neither PDF nor ZPL", 422)
 	}
 
+	if !p.Gate.beginPrint(ctx) {
+		return Result{}, apierr.New(apierr.CodePrintTimeout, "printer reset in progress, nothing was submitted; retry", 503)
+	}
+	defer p.Gate.endPrint()
+
 	if ok, err := p.Reach.Reachable(ctx); err != nil || !ok {
 		return Result{}, apierr.New(apierr.CodePrinterOffline, "printer not reachable on socket :9100", 503)
 	}
@@ -86,7 +92,7 @@ func (p *Printer) Print(ctx context.Context, data []byte, copies int, onSubmitte
 
 	// Scale the confirm budget by label count: a multi-parcel job prints serially
 	// and would false-time-out on the base budget while still printing.
-	return p.pollAndVerify(ctx, jobID, p.ConfirmTimeoutPolls*labelCount(data))
+	return p.pollAndVerify(ctx, jobID, p.ConfirmTimeoutPolls*labelCount(data)*max(copies, 1))
 }
 
 // pollAndVerify is exported-for-resume via ResumeJob below; shared logic.
@@ -243,5 +249,9 @@ func hsFaultError(jobID int, hs HostStatus) *apierr.Error {
 // uses the base budget: on a retry the job has usually finished printing during
 // the interval, so JobState returns terminal almost immediately.
 func (p *Printer) ResumeJob(ctx context.Context, jobID int) (Result, *apierr.Error) {
+	if !p.Gate.beginPrint(ctx) {
+		return Result{CUPSJobID: strconv.Itoa(jobID)}, apierr.New(apierr.CodePrintTimeout, "printer reset in progress; retry", 503)
+	}
+	defer p.Gate.endPrint()
 	return p.pollAndVerify(ctx, jobID, p.ConfirmTimeoutPolls)
 }

@@ -29,6 +29,13 @@ type RenderOptions struct {
 	MarginX, MarginY int   // ^FO left/top margin
 }
 
+// Limity na plik, który przeszedł guard szerokości: raster rośnie z wysokością
+// strony i liczbą stron, więc bez nich mały PDF potrafi zająć całą pamięć.
+const (
+	maxPDFPages   = 50
+	maxPageAspect = 10 // długość do szerokości wydruku; etykieta A6 ma ~1,4
+)
+
 // PDFRenderer rasterizes a PDF to ZPL ^GF via poppler's pdftoppm. Native Go PDF
 // rendering would require CGO; exec keeps the binary CGO-free.
 type PDFRenderer struct {
@@ -112,37 +119,43 @@ func (r *PDFRenderer) PDFToZPL(ctx context.Context, pdf []byte) ([]byte, error) 
 	// pageGeom). A page too wide for the roll but fitting after a 90° turn
 	// (physically-landscape GLS labels) is auto-rotated at raster time instead
 	// of rejected; only pages fitting in NEITHER orientation are refused.
-	var geoms []pageGeom
-	var rotate []bool // per page: raster needs OUR extra 90° turn to lie across the roll
-	if r.opt.WidthMM > 0 {
-		// -f 1 -l -1: per-page "Page N size:" lines. The default output reports
-		// only page 1, which let an "A6 cover + A4 body" PDF slip past the guard.
-		info, err := exec.CommandContext(ctx, "pdfinfo", "-f", "1", "-l", "-1", in).CombinedOutput()
-		if err != nil {
-			return nil, withPublic(toolOutcome("pdfinfo", err), fmt.Errorf("pdfinfo failed (invalid PDF?): %v: %s", err, info))
+	// -f 1 -l -1: per-page "Page N size:" lines. The default output reports
+	// only page 1, which let an "A6 cover + A4 body" PDF slip past the guard.
+	info, err := exec.CommandContext(ctx, "pdfinfo", "-f", "1", "-l", "-1", in).CombinedOutput()
+	if err != nil {
+		return nil, withPublic(toolOutcome("pdfinfo", err), fmt.Errorf("pdfinfo failed (invalid PDF?): %v: %s", err, info))
+	}
+	geoms := parsePageGeoms(info)
+	if len(geoms) == 0 {
+		return nil, ownErrorf("pdfinfo: no Page size (invalid PDF?)")
+	}
+	// The per-page render below trusts this enumeration; a mismatch would
+	// silently drop pages (#7), so refuse instead.
+	if m := pageCountRE.FindSubmatch(info); m != nil {
+		if n, _ := strconv.Atoi(string(m[1])); n != len(geoms) {
+			return nil, ownErrorf("pdfinfo reports %d pages but enumerated %d (invalid PDF?)", n, len(geoms))
 		}
-		geoms = parsePageGeoms(info)
-		if len(geoms) == 0 {
-			return nil, ownErrorf("pdfinfo: no Page size (invalid PDF?)")
+	}
+	if len(geoms) > maxPDFPages {
+		return nil, ownErrorf("PDF has %d pages, limit is %d", len(geoms), maxPDFPages)
+	}
+	limit := 1.4 * float64(r.opt.WidthMM)
+	rotate := make([]bool, len(geoms)) // per page: raster needs OUR extra 90° turn to lie across the roll
+	for i, g := range geoms {
+		w, h := g.displayDimsMM()
+		switch {
+		case r.opt.WidthMM <= 0: // guard szerokości wyłączony, limity niżej zostają
+		case w <= limit: // lies across the roll as displayed (slight squash tolerated)
+		case h <= limit: // landscape wider than the roll: turn 90°, print full-size
+			rotate[i] = true
+		default:
+			return nil, ownErrorf("PDF page %d is %.0fx%.0fmm, exceeding the %dmm roll in both orientations — MediaBox likely A4 not A6 (allegro-api#10120)", i+1, w, h, r.opt.WidthMM)
 		}
-		// The per-page render below trusts this enumeration; a mismatch would
-		// silently drop pages (#7), so refuse instead.
-		if m := pageCountRE.FindSubmatch(info); m != nil {
-			if n, _ := strconv.Atoi(string(m[1])); n != len(geoms) {
-				return nil, ownErrorf("pdfinfo reports %d pages but enumerated %d (invalid PDF?)", n, len(geoms))
-			}
+		if rotate[i] {
+			w, h = h, w
 		}
-		limit := 1.4 * float64(r.opt.WidthMM)
-		rotate = make([]bool, len(geoms))
-		for i, g := range geoms {
-			w, h := g.displayDimsMM()
-			switch {
-			case w <= limit: // lies across the roll as displayed (slight squash tolerated)
-			case h <= limit: // landscape wider than the roll: turn 90°, print full-size
-				rotate[i] = true
-			default:
-				return nil, ownErrorf("PDF page %d is %.0fx%.0fmm, exceeding the %dmm roll in both orientations — MediaBox likely A4 not A6 (allegro-api#10120)", i+1, w, h, r.opt.WidthMM)
-			}
+		if w <= 0 || h > maxPageAspect*w {
+			return nil, ownErrorf("PDF page %d is too long for a label (%.0fx%.0fmm)", i+1, w, h)
 		}
 	}
 

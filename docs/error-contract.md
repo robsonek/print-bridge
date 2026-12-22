@@ -1,6 +1,6 @@
 # Kontrakt HTTP print-bridge (v2)
 
-Opisuje to, co agent **v0.9.2** wysyła na drucie. Kontrakt był identyczny od
+Opisuje to, co agent **v0.9.3** wysyła na drucie. Kontrakt był identyczny od
 **v0.4.1** do **v0.7.0** (w `v0.4.1..v0.7.0` nie zmieniła się żadna emisja
 `apierr.New`/`WithDetail`, żaden kształt sukcesu ani tag JSON); v0.8.0 zmienia
 odpowiedzi `update` i `printer-reset` — każda zmiana jest oznaczona „od v0.8.0”;
@@ -216,9 +216,9 @@ przyjść z kilku endpointów, z różnym HTTP i raz z `details`, raz bez.
 | `INVALID_REQUEST` | update | **422** | — | v0.1.0 | zły/brak `tag` (od v0.8.0 także tag bez `v`); zła instancja (nieosiągalne — slug walidowany na starcie). Do v0.7.0 także błąd po stronie agenta — od v0.8.0 to `UPDATE_FAILED` |
 | `UPDATE_FAILED` | update | **500** | `reason`: string | v0.8.0 | aktualizator nie wystartował z winy agenta: log, blokada albo start procesu |
 | `UPDATE_IN_PROGRESS` | update | 409 | — | v0.8.0 | aktualizacja tej instancji trwa (lock aktualizatora) albo właśnie startuje (świeży znacznik startu) |
-| `BRIDGE_RESTARTING` | print-jobs | 503 | — | v0.1.0 | błąd odczytu magazynu idempotencji; rekord pending bez użytecznego `cups_job_id` |
+| `BRIDGE_RESTARTING` | print-jobs | 503 | — | v0.1.0 | błąd odczytu magazynu idempotencji; rekord pending bez użytecznego `cups_job_id`; od v0.9.3 także magazyn bez możliwości zapisu, sprawdzany przed drukiem (nic nie wydrukowano) |
 | `PRINT_UNCONFIRMED` | print-jobs | 409 | `original_fault`: string, `cups_job_id`: string | v0.4.1 | retry kluczem, którego zadanie przerwał fault sprzętowy; od v0.9.2 także zadanie przerwane przez CUPS (aborted) |
-| `INVALID_PDF` | print-jobs | 422 | — | v0.1.0 | render nie powiódł się |
+| `INVALID_PDF` | print-jobs | 422 | — | v0.1.0 | render nie powiódł się; od v0.9.3 także PDF ponad 50 stron albo strona dłuższa niż 10 szerokości |
 | `UNSUPPORTED_FORMAT` | print-jobs | 422 | — | v0.1.0 | payload ani PDF, ani ZPL |
 | `INVALID_ZPL` | print-jobs | 422 | — | v0.1.0 | IPP: zadanie canceled |
 | `PRINTER_OFFLINE` | print-jobs | 503 | — | v0.1.0 | :9100 nieosiągalny przed wysłaniem; głowica otwarta (~HS); brak odpowiedzi ~HS w całym budżecie weryfikacji |
@@ -227,10 +227,10 @@ przyjść z kilku endpointów, z różnym HTTP i raz z `details`, raz bez.
 | `QUEUE_PAUSED` | print-jobs | 503 | — | v0.1.0 | kolejka CUPS wstrzymana (przed wysłaniem); ~HS paused (po wysłaniu) |
 | `QUEUE_PAUSED` | print-jobs | 503 | `ipp_job_state`: number, `cups_job_id`: string | v0.1.0 | IPP: zadanie pending-held (wymaga zwolnienia przez operatora) |
 | `CUPS_UNAVAILABLE` | print-jobs | 503 | — | v0.1.0 | `lp` padło; zapytanie IPP padło; IPP: zadanie aborted (od v0.9.2 także canceled z powodem `canceled-at-device`) |
-| `PRINT_TIMEOUT` | print-jobs | 503 | — | v0.1.0 | budżet potwierdzenia wyczerpany (CUPS albo ~HS wciąż drenuje); kontekst anulowany (budżet czasu serwera albo rozłączenie klienta) |
+| `PRINT_TIMEOUT` | print-jobs | 503 | — | v0.1.0 | budżet potwierdzenia wyczerpany (CUPS albo ~HS wciąż drenuje); kontekst anulowany (budżet czasu serwera albo rozłączenie klienta); od v0.9.3 także budżet zużyty na czekanie na żądanie z tym samym kluczem albo na koniec resetu drukarki (to żądanie nic nie wysłało) |
 | `PRINT_TIMEOUT` | printer-reset | 503 | `reset_sent`: boolean | v0.8.0 (bez `details`: v0.4.0–v0.7.0) | budżet czasu resetu wyczerpany albo klient się rozłączył, zanim panel rozstrzygnął wynik |
 | `PRINTER_OUT_OF_PAPER` | print-jobs | 503 | — | v0.1.0 | ~HS: brak papieru po wysłaniu |
-| `PRINTER_BUSY` | printer-reset | 409 | — | v0.4.0 | panel raportuje `Printing` |
+| `PRINTER_BUSY` | printer-reset | 409 | — | v0.4.0 | panel raportuje `Printing`; od v0.9.3 także druk w toku w agencie, chyba że panel zgłasza fault |
 | `MISSING_TOKEN` | print-jobs, printer-reset, update | 401 | — | v0.1.0 (printer-reset: v0.4.0) | brak `X-Print-Token` |
 | `FORBIDDEN` | print-jobs, printer-reset, update | 403 | — | v0.1.0 (printer-reset: v0.4.0) | zły `X-Print-Token` |
 
@@ -390,6 +390,7 @@ Uwaga: body > 20 MB to **nie** jest N8 — daje kopertę 400 `INVALID_REQUEST`
   `host_status_2`, `host_status_error`, `cups_reasons`, `cups_error`.
 - **v0.9.1** — `copies` > 10 na `print-jobs`: dotąd bez limitu → 400 `INVALID_REQUEST`, nic nie zostaje wydrukowane. `copies` < 1 nadal znaczy 1. Reszta kontraktu bez zmian.
 - **v0.9.2** — retry po zadaniu przerwanym przez CUPS: 503 `CUPS_UNAVAILABLE` bez końca → 409 `PRINT_UNCONFIRMED` z `original_fault: "CUPS_UNAVAILABLE"` (§4). Zadanie, z którego zrezygnował backend (`canceled-at-device`): 422 `INVALID_ZPL` → 503 `CUPS_UNAVAILABLE`, potem 409. Reszta kontraktu bez zmian.
+- **v0.9.3** — bez nowych kodów i pól, przybyły tylko powody istniejących: 503 `BRIDGE_RESTARTING`, gdy magazyn nie przyjmuje zapisu; 503 `PRINT_TIMEOUT`, gdy budżet zjadło czekanie na ten sam klucz albo na reset; 422 `INVALID_PDF` przy ponad 50 stronach lub za długiej stronie; 409 `PRINTER_BUSY`, gdy agent ma druk w toku. Budżet potwierdzenia rośnie z `copies`, ale w granicach budżetu całego żądania (domyślnie 85 s): duża partia nadal może dostać 503 `PRINT_TIMEOUT` w trakcie poprawnego druku, a retry tym samym kluczem wznawia to samo zadanie bez ponownego druku.
 - Agent < v0.4.0: brak `printer-reset` (żądanie daje N1 — 404 `text/plain`),
   brak `PRINTER_BUSY`, `watchdog_*` w health i `details.panel_state`.
 - Agent < v0.4.1: brak `PRINT_UNCONFIRMED` (§4).

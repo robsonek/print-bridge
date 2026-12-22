@@ -205,3 +205,17 @@ func TestReusedKeyAfterTTLIsProtectedAgain(t *testing.T) {
 		t.Errorf("po ponownym użyciu: %+v found=%v err=%v, want świeży pending job 9", rec, found, err)
 	}
 }
+
+func TestCheckWritable(t *testing.T) {
+	s := openTemp(t)
+	if err := s.CheckWritable(); err != nil {
+		t.Fatalf("zdrowa baza: %v", err)
+	}
+	s.db.SetMaxOpenConns(1)
+	if _, err := s.db.Exec(`PRAGMA query_only = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CheckWritable(); err == nil {
+		t.Error("baza tylko do odczytu: want błąd")
+	}
+}
