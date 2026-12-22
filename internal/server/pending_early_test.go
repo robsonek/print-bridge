@@ -94,8 +94,8 @@ func TestPrintJobsRetriesPendingSaveAfterPrint(t *testing.T) {
 
 func TestPrintJobsLimitsCopies(t *testing.T) {
 	for _, c := range []struct{ copies, status, submits int }{
-		{100, http.StatusOK, 1},
-		{101, http.StatusBadRequest, 0},
+		{10, http.StatusOK, 1},
+		{11, http.StatusBadRequest, 0},
 		{1 << 60, http.StatusBadRequest, 0}, // bez limitu: panika bytes.Repeat
 	} {
 		p := &pollHookPrinter{}

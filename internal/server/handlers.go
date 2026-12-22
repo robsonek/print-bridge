@@ -83,7 +83,7 @@ const maxBodyBytes = 20 << 20 // 20 MB
 // maxCopies: kopie to powielony strumień ZPL w pamięci (buildSubmitPayload), więc
 // pomyłka klienta zużywałaby RAM i rolkę etykiet, a skrajna wartość kończyła się
 // paniką bytes.Repeat.
-const maxCopies = 100
+const maxCopies = 10
 
 type printJobRequest struct {
 	LabelBase64 string `json:"label_base64"`

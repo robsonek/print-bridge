@@ -10,7 +10,7 @@ przez ZPL `~HS`.
 ## Endpointy
 - `POST /api/v1/print-jobs` — `X-Print-Token` + `Idempotency-Key`; body
   `{label_base64|pdf_base64, copies, format?, external_reference?}`.
-  `copies` najwyżej 100 (od v0.9.1).
+  `copies` najwyżej 10 (od v0.9.1).
   `status:"printed"` = ostatnia etykieta fizycznie wyszła (drain-poll `~HS`;
   drukarka bez zrozumiałego `~HS` — best-effort po samym CUPS,
   `docs/error-contract.md` §4);
