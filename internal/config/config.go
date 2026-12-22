@@ -27,8 +27,6 @@ type Config struct {
 	IdempotencyTTLDays int    `json:"idempotency_ttl_days"`
 	ConfirmTimeoutSec  int    `json:"confirm_timeout_sec"`
 	LabelWidthMM       int    `json:"label_width_mm"`
-	LabelHeightMM      int    `json:"label_height_mm"`
-	RenderDPI          int    `json:"render_dpi"`
 
 	// PDF->^GF render quality, calibrated on a real XP-423B (2026-06-06).
 	// See print-bridge/docs/hardware-spike-findings.md.
@@ -54,9 +52,7 @@ func Default() Config {
 		ConfirmTimeoutSec:  30,
 		// 4x6" courier label (101.6 x 152.4 mm) — confirmed by XP-423B Windows manual
 		// and vendor CUPS PPD (PageSize w4h6). @203dpi ≈ 812 x 1218 dots.
-		LabelWidthMM:  102,
-		LabelHeightMM: 152,
-		RenderDPI:     203,
+		LabelWidthMM: 102,
 		// Calibrated on hardware: scannable barcode, visible margin, non-faint print.
 		// 190 (not 160): carrier PDFs stroke some frame lines at luma 166/183 —
 		// above 160 they vanished ("brakująca kreska ramki", orlen 2026-06-07).

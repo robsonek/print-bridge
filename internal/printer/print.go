@@ -41,6 +41,10 @@ type Printer struct {
 type Result struct {
 	Status    string `json:"status"`
 	CUPSJobID string `json:"cups_job_id"`
+	// Aborted: CUPS zakończył job bez pełnego druku. Wznawianie nic nie da, a
+	// liczba wydrukowanych etykiet jest nieznana — handler oznacza rekord, żeby
+	// retry dał PRINT_UNCONFIRMED. Poza JSON-em (kontrakt).
+	Aborted bool `json:"-"`
 }
 
 // Print renders (PDF), submits and confirms one job. onSubmitted (nil = brak)
@@ -120,7 +124,7 @@ func (p *Printer) pollAndVerify(ctx context.Context, jobID, maxPolls int) (Resul
 		case JobCanceled:
 			return Result{CUPSJobID: id}, apierr.New(apierr.CodeInvalidZPL, "job canceled by CUPS", 422)
 		case JobAborted:
-			return Result{CUPSJobID: id}, apierr.New(apierr.CodeCUPSUnavailable, "job aborted by CUPS", 503)
+			return Result{CUPSJobID: id, Aborted: true}, apierr.New(apierr.CodeCUPSUnavailable, "job aborted by CUPS", 503)
 		case JobPendingHeld:
 			// #9: IPP pending-held (4) is non-terminal but, unlike processing-stopped,
 			// it will NOT resume on its own — it needs an explicit operator release
@@ -145,6 +149,10 @@ func (p *Printer) pollAndVerify(ctx context.Context, jobID, maxPolls int) (Resul
 	return Result{CUPSJobID: id}, apierr.New(apierr.CodePrintTimeout, "job did not complete within confirm timeout", 503)
 }
 
+// maxPartialReplies: tyle odpowiedzi ~HS bez linii 2 uznajemy za dialekt
+// jednoliniowy, a nie za zgubiony segment.
+const maxPartialReplies = 3
+
 // verify confirms the PHYSICAL print after CUPS reports the job done. With the
 // paced LPD backend a CUPS job completes when the data is DELIVERED (~3 s),
 // while the engine keeps printing for N×~5 s — so verify polls ~HS until the
@@ -159,11 +167,12 @@ func (p *Printer) pollAndVerify(ctx context.Context, jobID, maxPolls int) (Resul
 // a completed CUPS job mean a retry re-verifies (without reprinting).
 func (p *Printer) verify(ctx context.Context, jobID, budget int) (Result, *apierr.Error) {
 	id := strconv.Itoa(jobID)
-	if budget < 1 {
-		budget = 1
-	}
+	// Najmniej tyle prób, ile trzeba do rozpoznania dialektu jednoliniowego: przy
+	// krótszym budżecie każdy retry zaczynałby liczenie od zera i nigdy nie potwierdził.
+	budget = max(budget, maxPartialReplies)
 	var lastErr error
 	answered := false
+	partials := 0
 	for i := 0; i < budget; i++ {
 		hs, ok, err := p.Probe.HostStatus(ctx)
 		switch {
@@ -192,12 +201,20 @@ func (p *Printer) verify(ctx context.Context, jobID, budget int) (Result, *apier
 		case !hs.Healthy():
 			return Result{CUPSJobID: id}, hsFaultError(jobID, hs)
 
+		// Bez linii 2 nie wiadomo nic o głowicy ani o batchu: zgubiony segment nie
+		// może dać fałszywego printed, więc pytamy ponownie. Trzy takie odpowiedzi
+		// z rzędu = dialekt jednoliniowy → best-effort jak dotąd.
+		case hs.Partial && partials < maxPartialReplies-1:
+			partials++
+			answered = true
+
 		// Drained: no formats waiting, no labels remaining -> physically printed.
 		case !hs.Draining():
 			return Result{Status: "printed", CUPSJobID: id}, nil
 
 		default:
 			answered = true // healthy, still printing the batch
+			partials = 0
 		}
 		if i < budget-1 && p.PollInterval > 0 {
 			select {

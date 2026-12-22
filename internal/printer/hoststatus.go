@@ -59,6 +59,7 @@ type HostStatus struct {
 	QueuedFormats  int  // ~HS string 1 field [4]: formats waiting in the receive buffer
 	BatchRemaining int  // ~HS string 2 field [8]: raw; on this clone a 0/1 busy flag (see note)
 	Raw            string
+	Partial        bool   // odpowiedź bez kompletnej linii 2: HeadOpen/BatchRemaining nieznane
 	Raw2           string // ~HS string 2 ("" when the reply carried only string 1)
 }
 
@@ -176,9 +177,11 @@ func QueryHostStatus(ctx context.Context, addr string, timeout time.Duration) (H
 				break
 			}
 			if !sawFirst {
+				// 1 s, nie 300 ms: print-server gubi segmenty, a retransmisja
+				// (RTO ≥ 200 ms, z backoffem) spóźnia linię 2.
 				if idx := strings.IndexAny(string(buf), "\r\n\x03"); idx > 0 {
 					sawFirst = true
-					_ = conn.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+					_ = conn.SetReadDeadline(time.Now().Add(time.Second))
 				}
 			}
 			if len(buf) >= maxBuf {
@@ -197,5 +200,6 @@ func QueryHostStatus(ctx context.Context, addr string, timeout time.Duration) (H
 		return HostStatus{}, false, readErr
 	}
 	hs, ok := ParseHostStatusReply(string(buf))
+	hs.Partial = bytes.Count(buf, []byte{0x03}) < 2
 	return hs, ok, nil
 }

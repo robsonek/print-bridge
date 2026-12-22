@@ -183,3 +183,25 @@ func TestOpenMigratesOldSchema(t *testing.T) {
 	}
 	_ = s2.Close()
 }
+
+// Klucz użyty ponownie po TTL to świeży druk, ale jego nowy rekord musi chronić
+// przed duplikatem tak samo jak pierwszy (stary created_at czynił go od razu wygasłym).
+func TestReusedKeyAfterTTLIsProtectedAgain(t *testing.T) {
+	s := openTemp(t)
+	if err := s.SaveTerminal("k", `{"old":1}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE idempotency SET created_at = '2020-01-01T00:00:00Z'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := s.Get("k"); found || err != nil {
+		t.Fatalf("wygasły: found=%v err=%v", found, err)
+	}
+	if err := s.SavePending("k", "9", ""); err != nil {
+		t.Fatal(err)
+	}
+	rec, found, err := s.Get("k")
+	if err != nil || !found || rec.Terminal || rec.CUPSJobID != "9" || rec.ResponseJSON != "" {
+		t.Errorf("po ponownym użyciu: %+v found=%v err=%v, want świeży pending job 9", rec, found, err)
+	}
+}

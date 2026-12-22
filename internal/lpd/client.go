@@ -42,6 +42,17 @@ func (c *Client) timeout() time.Duration {
 	return 30 * time.Second
 }
 
+// PartialError: transfer padł po rozpoczęciu pliku danych. Sent to górna granica
+// bajtów, które mogły dotrzeć do drukarki (razem z nieudaną porcją). Silnik
+// drukuje w trakcie odbioru, więc część etykiet mogła już wyjść.
+type PartialError struct {
+	Sent int
+	Err  error
+}
+
+func (e *PartialError) Error() string { return e.Err.Error() }
+func (e *PartialError) Unwrap() error { return e.Err }
+
 // Print sends one complete LPD job (control file + data file) and waits for the
 // final data-file ACK. A nil return means the print server acknowledged receipt
 // of the complete data file.
@@ -93,7 +104,7 @@ func (c *Client) Print(ctx context.Context, data []byte, jobID int, user, title 
 		return err
 	}
 	if err := c.send(ctx, conn, []byte{0x00}, "data-file"); err != nil {
-		return err
+		return &PartialError{Sent: len(data), Err: err}
 	}
 	return nil
 }
@@ -122,7 +133,7 @@ func (c *Client) send(ctx context.Context, conn net.Conn, payload []byte, phase 
 func (c *Client) writePaced(ctx context.Context, conn net.Conn, data []byte) error {
 	if c.RateBps <= 0 {
 		if err := c.write(ctx, conn, data); err != nil {
-			return fmt.Errorf("lpd: data-file body: %w", err)
+			return &PartialError{Sent: len(data), Err: fmt.Errorf("lpd: data-file body: %w", err)}
 		}
 		return nil
 	}
@@ -134,14 +145,14 @@ func (c *Client) writePaced(ctx context.Context, conn net.Conn, data []byte) err
 			end = len(data)
 		}
 		if err := c.write(ctx, conn, data[sent:end]); err != nil {
-			return fmt.Errorf("lpd: data-file body at %d/%d B: %w", sent, len(data), err)
+			return &PartialError{Sent: end, Err: fmt.Errorf("lpd: data-file body at %d/%d B: %w", sent, len(data), err)}
 		}
 		if end == len(data) {
 			break
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("lpd: data-file body at %d/%d B: %w", end, len(data), ctx.Err())
+			return &PartialError{Sent: end, Err: fmt.Errorf("lpd: data-file body at %d/%d B: %w", end, len(data), ctx.Err())}
 		case <-time.After(interval):
 		}
 	}

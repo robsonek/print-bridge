@@ -88,9 +88,7 @@ const maxCopies = 10
 type printJobRequest struct {
 	LabelBase64 string `json:"label_base64"`
 	PDFBase64   string `json:"pdf_base64"`
-	Format      string `json:"format"`
 	Copies      int    `json:"copies"`
-	ExternalRef string `json:"external_reference"`
 }
 
 func (h *Handlers) PrintJobs(w http.ResponseWriter, r *http.Request) {
@@ -200,14 +198,15 @@ func (h *Handlers) PrintJobs(w http.ResponseWriter, r *http.Request) {
 }
 
 // persistPending records the CUPS job id for resume-by-key when present. A
-// hardware fault that interrupts the job (proven: OUT_OF_PAPER) poisons the
-// record — resume must not claim "printed" for it (see the rec.Fault branch).
+// hardware fault that interrupts the job (proven: OUT_OF_PAPER) or a job aborted
+// by CUPS (res.Aborted) poisons the record — resume must not claim "printed" for
+// it (see the rec.Fault branch).
 func (h *Handlers) persistPending(key string, res printer.Result, perr *apierr.Error) {
 	if res.CUPSJobID == "" {
 		return
 	}
 	fault := ""
-	if perr != nil && perr.Code == apierr.CodeOutOfPaper {
+	if perr != nil && (perr.Code == apierr.CodeOutOfPaper || res.Aborted) {
 		fault = string(perr.Code)
 	}
 	if err := h.Store.SavePending(key, res.CUPSJobID, fault); err != nil {
