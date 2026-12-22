@@ -85,3 +85,15 @@ func TestVerifyAcceptsSingleLineDialect(t *testing.T) {
 		t.Errorf("res=%+v err=%v, want printed", res, e)
 	}
 }
+
+// Budżet weryfikacji krótszy niż trzy odpowiedzi (mały confirm_timeout_sec albo job
+// zakończony tuż przed końcem odpytywania) nie może blokować potwierdzenia na zawsze.
+func TestVerifySingleLineDialectWithShortBudget(t *testing.T) {
+	pr := hsServer(t, func(_ int32, c net.Conn) { _, _ = c.Write([]byte(hsLine1OK)) })
+	p := printerWithProbe(pr)
+	p.ConfirmTimeoutPolls = 1
+	res, e := p.Print(context.Background(), []byte("^XA^XZ"), 1, nil)
+	if e != nil || res.Status != "printed" {
+		t.Errorf("res=%+v err=%v, want printed", res, e)
+	}
+}

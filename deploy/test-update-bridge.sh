@@ -118,4 +118,20 @@ for path in idempotency.db data/../idempotency.db "$DIR/idempotency.db"; do
   check "$path: katalog nadal agenta" owner_is "$DIR" "print-bridge:print-bridge 755"
 done
 
+echo "== instalator: ponowna instalacja z bazą poza data/ albo dowiązaniem"
+install_again() { (cd "$SRC" && bash ./install-debian.sh 10.0.0.9 q 10.0.0.0/8) > "$W/out" 2>&1; RC=$?; }
+for f in apt-get lpadmin; do stub "$f" <<'S'
+#!/bin/sh
+echo "zmiana: $0" >> "$W/systemctl.log"
+S
+done
+legacy; echo '{"idempotency_db": "idempotency.db"}' > "$DIR/config.json"; install_again
+check "zła ścieżka: exit != 0" [ "$RC" != 0 ]
+check "zła ścieżka: nic nie uruchomione" [ ! -s "$W/systemctl.log" ]
+check "zła ścieżka: katalog nadal agenta" owner_is "$DIR" "print-bridge:print-bridge 755"
+legacy; mv "$DIR/config.json" "$DIR/orig"; ln -s /victim "$DIR/config.json"; install_again
+check "dowiązanie: exit != 0" [ "$RC" != 0 ]
+check "dowiązanie: nic nie uruchomione" [ ! -s "$W/systemctl.log" ]
+check "dowiązanie: plik roota nietknięty" owner_is /victim "root:root 600"
+
 echo; [ "$FAILS" = 0 ] && echo "OK" || { echo "FAILS=$FAILS; ostatnie wyjście:"; tail -5 "$W/out"; exit 1; }

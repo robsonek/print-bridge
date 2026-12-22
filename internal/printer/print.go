@@ -167,9 +167,9 @@ const maxPartialReplies = 3
 // a completed CUPS job mean a retry re-verifies (without reprinting).
 func (p *Printer) verify(ctx context.Context, jobID, budget int) (Result, *apierr.Error) {
 	id := strconv.Itoa(jobID)
-	if budget < 1 {
-		budget = 1
-	}
+	// Najmniej tyle prób, ile trzeba do rozpoznania dialektu jednoliniowego: przy
+	// krótszym budżecie każdy retry zaczynałby liczenie od zera i nigdy nie potwierdził.
+	budget = max(budget, maxPartialReplies)
 	var lastErr error
 	answered := false
 	partials := 0
