@@ -32,9 +32,13 @@ func TestPDFLimits(t *testing.T) {
 		"za wysoka":     {[]pdfPage{{w: 288, h: 2900}}, "too long"},
 		"za dużo stron": {many, "51 pages"},
 	} {
-		_, err := NewPDFRenderer(testRenderOpts()).PDFToZPL(context.Background(), genPDF(t, c.pages))
-		if err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: err=%v, want %q", name, err, c.want)
+		for _, width := range []int{104, 0} { // 0 = bez guardu szerokości; limity zostają
+			opt := testRenderOpts()
+			opt.WidthMM = width
+			_, err := NewPDFRenderer(opt).PDFToZPL(context.Background(), genPDF(t, c.pages))
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("%s, WidthMM=%d: err=%v, want %q", name, width, err, c.want)
+			}
 		}
 	}
 }

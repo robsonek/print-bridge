@@ -107,3 +107,20 @@ func TestNoPrintWhenStoreNotWritable(t *testing.T) {
 		t.Errorf("%d %s submits=%d, want 503 BRIDGE_RESTARTING bez druku", w.Code, w.Body, p.submits)
 	}
 }
+
+// Rekord w pamięci wygasa po tym samym czasie co wiersz w bazie.
+func TestUnsavedRecordExpires(t *testing.T) {
+	h := newHandlers((&pollHookPrinter{}).service(), &brokenStore{memStore: newMemStore(), failFrom: 1})
+	h.UnsavedTTL = time.Hour
+	h.unsaved.put("k", StoreRecord{CUPSJobID: "7"})
+	if _, ok, _ := h.lookup("k"); !ok {
+		t.Fatal("świeży rekord zniknął")
+	}
+	e := h.unsaved.m["k"]
+	e.at = e.at.Add(-2 * time.Hour)
+	h.unsaved.m["k"] = e
+	h.unsaved.put("k", StoreRecord{CUPSJobID: "7", Fault: "X"}) // dopisanie faultu nie odmładza
+	if _, ok, _ := h.lookup("k"); ok {
+		t.Error("rekord starszy niż TTL nadal obowiązuje")
+	}
+}

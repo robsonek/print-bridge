@@ -118,6 +118,7 @@ func main() {
 		// while still exceeding the healthy poll loop's nominal ConfirmTimeoutSec
 		// (×1s PollInterval) budget so a slow-but-healthy print is never cut off.
 		ConfirmTimeout: printBudget(cfg.ConfirmTimeoutSec),
+		UnsavedTTL:     time.Duration(cfg.IdempotencyTTLDays) * 24 * time.Hour,
 		// U3 (od v0.8.0): reset bez budżetu potrafił trwać ~176 s, dłużej niż
 		// WriteTimeout — patrz resetBudget.
 		ResetTimeout: resetBudget(cfg.ConfirmTimeoutSec),

@@ -390,7 +390,7 @@ Uwaga: body > 20 MB to **nie** jest N8 — daje kopertę 400 `INVALID_REQUEST`
   `host_status_2`, `host_status_error`, `cups_reasons`, `cups_error`.
 - **v0.9.1** — `copies` > 10 na `print-jobs`: dotąd bez limitu → 400 `INVALID_REQUEST`, nic nie zostaje wydrukowane. `copies` < 1 nadal znaczy 1. Reszta kontraktu bez zmian.
 - **v0.9.2** — retry po zadaniu przerwanym przez CUPS: 503 `CUPS_UNAVAILABLE` bez końca → 409 `PRINT_UNCONFIRMED` z `original_fault: "CUPS_UNAVAILABLE"` (§4). Zadanie, z którego zrezygnował backend (`canceled-at-device`): 422 `INVALID_ZPL` → 503 `CUPS_UNAVAILABLE`, potem 409. Reszta kontraktu bez zmian.
-- **v0.9.3** — bez nowych kodów i pól, przybyły tylko powody istniejących: 503 `BRIDGE_RESTARTING`, gdy magazyn nie przyjmuje zapisu; 503 `PRINT_TIMEOUT`, gdy budżet zjadło czekanie na ten sam klucz albo na reset; 422 `INVALID_PDF` przy ponad 50 stronach lub za długiej stronie; 409 `PRINTER_BUSY`, gdy agent ma druk w toku. Budżet potwierdzenia rośnie z `copies`.
+- **v0.9.3** — bez nowych kodów i pól, przybyły tylko powody istniejących: 503 `BRIDGE_RESTARTING`, gdy magazyn nie przyjmuje zapisu; 503 `PRINT_TIMEOUT`, gdy budżet zjadło czekanie na ten sam klucz albo na reset; 422 `INVALID_PDF` przy ponad 50 stronach lub za długiej stronie; 409 `PRINTER_BUSY`, gdy agent ma druk w toku. Budżet potwierdzenia rośnie z `copies`, ale w granicach budżetu całego żądania (domyślnie 85 s): duża partia nadal może dostać 503 `PRINT_TIMEOUT` w trakcie poprawnego druku, a retry tym samym kluczem wznawia to samo zadanie bez ponownego druku.
 - Agent < v0.4.0: brak `printer-reset` (żądanie daje N1 — 404 `text/plain`),
   brak `PRINTER_BUSY`, `watchdog_*` w health i `details.panel_state`.
 - Agent < v0.4.1: brak `PRINT_UNCONFIRMED` (§4).

@@ -41,8 +41,10 @@ type Handlers struct {
 	Store   Store
 	KeyLock *KeyLock
 	unsaved unsavedRecords
-	Health  func(context.Context) (int, any)
-	Updater func(tag string) error
+	// UnsavedTTL = idempotency_ttl_days; 0 = bez wygasania.
+	UnsavedTTL time.Duration
+	Health     func(context.Context) (int, any)
+	Updater    func(tag string) error
 	// Resetter wykonuje recovery print-servera (function.cgi?func=reset z
 	// guardem "nie w trakcie druku") — patrz printer.PrinterResetter.
 	Resetter func(context.Context) (printer.ResetOutcome, *apierr.Error)
@@ -235,7 +237,7 @@ func (h *Handlers) persistPending(key string, res printer.Result, perr *apierr.E
 // lookup: rekord z pamięci (zapis do bazy padł) wygrywa z bazą, bo jest nowszy.
 // Przy okazji ponawia jego zapis.
 func (h *Handlers) lookup(key string) (StoreRecord, bool, error) {
-	rec, ok := h.unsaved.get(key)
+	rec, ok := h.unsaved.get(key, h.UnsavedTTL)
 	if !ok {
 		return h.Store.Get(key)
 	}
@@ -249,23 +251,36 @@ func (h *Handlers) lookup(key string) (StoreRecord, bool, error) {
 // Bez nich retry nie znałby wysłanego joba (duplikat) albo faultu (fałszywe printed).
 type unsavedRecords struct {
 	mu sync.Mutex
-	m  map[string]StoreRecord
+	m  map[string]unsavedRecord
 }
 
-func (u *unsavedRecords) get(key string) (StoreRecord, bool) {
+type unsavedRecord struct {
+	StoreRecord
+	at time.Time // pierwszy nieudany zapis
+}
+
+func (u *unsavedRecords) get(key string, ttl time.Duration) (StoreRecord, bool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	r, ok := u.m[key]
-	return r, ok
+	if ok && ttl > 0 && time.Since(r.at) > ttl {
+		delete(u.m, key)
+		return StoreRecord{}, false
+	}
+	return r.StoreRecord, ok
 }
 
 func (u *unsavedRecords) put(key string, r StoreRecord) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.m == nil {
-		u.m = map[string]StoreRecord{}
+		u.m = map[string]unsavedRecord{}
 	}
-	u.m[key] = r
+	at := time.Now()
+	if old, ok := u.m[key]; ok {
+		at = old.at
+	}
+	u.m[key] = unsavedRecord{StoreRecord: r, at: at}
 }
 
 func (u *unsavedRecords) drop(key string) {
