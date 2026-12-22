@@ -10,12 +10,13 @@ przez ZPL `~HS`.
 ## Endpointy
 - `POST /api/v1/print-jobs` — `X-Print-Token` + `Idempotency-Key`; body
   `{label_base64|pdf_base64, copies, format?, external_reference?}`.
-  `copies` najwyżej 10 (od v0.9.1).
+  `copies` najwyżej 10 (od v0.9.1); `format` i `external_reference` są przyjmowane, ale ignorowane (format agent rozpoznaje sam).
   `status:"printed"` = ostatnia etykieta fizycznie wyszła (drain-poll `~HS`;
   drukarka bez zrozumiałego `~HS` — best-effort po samym CUPS,
   `docs/error-contract.md` §4);
   retry z tym samym kluczem wznawia istniejący job (zero duplikatów).
-  **Wyjątek:** po faulcie sprzętowym (np. brak papieru) fizyczny wynik joba
+  **Wyjątek:** po faulcie sprzętowym (np. brak papieru) albo zadaniu
+  przerwanym przez CUPS (od v0.9.2) fizyczny wynik joba
   jest nieobserwowalny — retry zwraca `PRINT_UNCONFIRMED` (409, nie-retryable)
   i wymaga decyzji człowieka: potwierdź albo dodrukuj NOWYM kluczem
   (`docs/error-contract.md` §4; pełny kontrakt HTTP: kody, `details`, kształty
@@ -48,9 +49,10 @@ przez ZPL `~HS`.
 - Print-server (10/100, Ethernut) gubi pakiety przy wysyłce >40-60 KB/s z GbE
   Linuxa — backend `lpdpaced` sączy dane ~20 KB/s
   (device-uri `lpdpaced://<ip>/lp?rate=20000`); bez tego multi-label job
-  wlecze się 30-50 s („druga etykieta po minucie"). Błędy sieciowe →
-  `CUPS_BACKEND_RETRY` (niekompletny job LPD print-server odrzuca, retry
-  bezpieczny); błędy trwałe (pusty/nieczytelny spool) → `CUPS_BACKEND_CANCEL`,
+  wlecze się 30-50 s („druga etykieta po minucie"). Błędy sieciowe przed
+  końcem pierwszej etykiety → `CUPS_BACKEND_RETRY`; później (od v0.9.2) →
+  `CUPS_BACKEND_CANCEL`, bo silnik drukuje w trakcie odbioru i ponowienie dałoby
+  duplikat (retry w API: `PRINT_UNCONFIRMED`); błędy trwałe (pusty/nieczytelny spool) → `CUPS_BACKEND_CANCEL`,
   żeby error-policy nie zatrzymała kolejki ani nie zapętliła joba.
 - Pole [8] linii 2 `~HS`: w trakcie druku flaga batcha (0/1, sygnał „ostatnia
   etykieta wyszła"), po boocie/cyklu głowicy wyciek licznika mediów z NVRAM —
@@ -82,6 +84,8 @@ wartość spoza zakresu owijała się przez uint8 i drukowała PUSTE etykiety;
 `listen_port` 1-65535; od v0.9.1 także `idempotency_ttl_days` i
 `confirm_timeout_sec` ≥ 1 oraz `print_token` inny niż placeholder z szablonu). Przed produkcją `ufw allow ssh && ufw enable`.
 Aktualizacja ręczna: `sudo update-bridge.sh <tag>`. Patrz `deploy/`.
+
+Uprawnienia (od v0.9.2): `/opt/print-bridge`, binarka i `config.json` należą do roota (`config.json` czyta grupa `print-bridge`), agent pisze tylko do `data/`. **Istniejąca instalacja dostaje te uprawnienia dopiero, gdy uruchomi się nowy skrypt aktualizatora:** pierwszą aktualizację do v0.9.2 wykonuje jeszcze stary, więc po niej uruchom raz jeszcze `sudo update-bridge.sh v0.9.2` (albo tę samą aktualizację z panelu). Baza i certyfikaty muszą leżeć w `data/` albo poza katalogiem instalacji; inaczej aktualizator odmówi przed wprowadzeniem zmian.
 
 ## Druga drukarka na tej samej VM
 

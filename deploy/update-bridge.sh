@@ -57,6 +57,34 @@ if cfg_port="$(grep -oE '"listen_port"[[:space:]]*:[[:space:]]*[0-9]+' "$INSTALL
   PORT="$cfg_port"
 fi
 
+# Skrypt działa jako root w katalogu, do którego agent mógł pisać (całym do
+# v0.9.1, nadal w data/). Dowiązanie w tych miejscach kazałoby rootowi czytać
+# albo nadpisywać dowolny plik systemu, dlatego odmowa.
+reject_symlinks() {
+  local p
+  for p in "$INSTALL_DIR" "$INSTALL_DIR/print-bridge" "$INSTALL_DIR/config.json" "$INSTALL_DIR/data" "$LOGFILE"; do
+    if [ -L "$p" ]; then
+      echo "=== $(date -Is) ERROR: ${p} jest dowiązaniem symbolicznym — przerywam bez zmian" >&2
+      exit 1
+    fi
+  done
+}
+reject_symlinks
+
+# Od v0.9.2 agent pisze tylko do data/. Baza albo certyfikat w innym miejscu
+# katalogu instalacji przestałyby działać po zmianie właściciela — odmowa przed
+# jakąkolwiek zmianą, operator przenosi plik i poprawia config.
+while IFS= read -r p; do
+  case "$p" in
+    *..*) ;;
+    data/* | "$INSTALL_DIR"/data/*) continue ;;
+    "$INSTALL_DIR"/*) ;;
+    /*) continue ;;
+  esac
+  echo "=== $(date -Is) ERROR: config.json: ścieżka ${p@Q} poza data/ — przenieś plik do data/ i popraw config; przerywam bez zmian" >&2
+  exit 1
+done < <(grep -oE '"(idempotency_db|tls_cert_path|tls_key_path)"[[:space:]]*:[[:space:]]*"[^"]*"' "$INSTALL_DIR/config.json" 2>/dev/null | sed -E 's/.*"([^"]*)"$/\1/')
+
 # Ucieczka z cgroupy serwisu: gdy spawnuje nas agent (sudo z wnętrza
 # print-bridge.service), `systemctl stop print-bridge` niżej zabiłoby TEN
 # proces razem z całą cgroupą — Setpgid odłącza od grupy procesów, ale NIE od
@@ -127,6 +155,8 @@ sleep 3
 TMP="$(mktemp -d)"
 BIN="$INSTALL_DIR/print-bridge"
 BAK="$INSTALL_DIR/print-bridge.bak"
+BACKEND=/usr/lib/cups/backend/lpdpaced
+BACKEND_BAK="$INSTALL_DIR/lpdpaced.bak"
 STOPPED=0
 UPDATE_OK=0
 
@@ -142,7 +172,9 @@ rollback_on_failure() {
   fi
   echo "=== $(date -Is) ERROR: update nieudany — rollback do poprzedniej binarki" >&2
   install -m 0755 "$BAK" "$BIN"
-  chown print-bridge:print-bridge "$BIN"
+  if [ -f "$BACKEND_BAK" ]; then
+    install -o root -g root -m 0755 "$BACKEND_BAK" "$BACKEND"
+  fi
   if ! systemctl restart "$SERVICE"; then
     echo "=== $(date -Is) ERROR: serwis nie wstał po rollbacku — wymagana ręczna interwencja" >&2
   fi
@@ -167,15 +199,28 @@ curl -fsSL --connect-timeout 10 --max-time 60 "${URL}.sha256" -o "$TMP/${ASSET}.
 (cd "$TMP" && sha256sum -c "${ASSET}.sha256")
 
 tar -xzf "$TMP/$ASSET" -C "$TMP"
+# Od v0.9.2 agent nie może podmienić własnej binarki ani niczego, co czyta albo
+# uruchamia root: katalog i pliki należą do roota, agent pisze tylko do data/.
+# Najpierw katalog (agent nie podstawi już nic nowego), potem ponowne sprawdzenie
+# dowiązań i usunięcie pozostawionych kopii (rm nie podąża za dowiązaniem).
+chown root:root "$INSTALL_DIR"
+chmod 0755 "$INSTALL_DIR"
+reject_symlinks
+rm -f "$BAK" "$BACKEND_BAK"
+chown root:print-bridge "$INSTALL_DIR/config.json"
+chmod 0640 "$INSTALL_DIR/config.json"
+chown -R print-bridge:print-bridge "$INSTALL_DIR/data"
+
 # Backup PRZED stopem: między stopem a backupem nie może być okna, w którym
 # porażka gubi ostatnią działającą binarkę.
 cp -f "$BIN" "$BAK"
+[ ! -f "$BACKEND" ] || cp -f "$BACKEND" "$BACKEND_BAK"
 systemctl stop "$SERVICE"
 STOPPED=1
-install -m 0755 "$TMP/print-bridge" "$INSTALL_DIR/print-bridge"
+install -o root -g root -m 0755 "$TMP/print-bridge" "$INSTALL_DIR/print-bridge"
 # CUPS backend lives outside INSTALL_DIR and must stay root-owned (cupsd runs
 # backends only from /usr/lib/cups/backend; see install-debian.sh).
-[ -f "$TMP/lpdpaced" ] && install -o root -g root -m 0755 "$TMP/lpdpaced" /usr/lib/cups/backend/lpdpaced
+[ -f "$TMP/lpdpaced" ] && install -o root -g root -m 0755 "$TMP/lpdpaced" "$BACKEND"
 
 # Self-update + self-heal of the privilege chain (idempotent). The updater is
 # ROOT-OWNED and OUTSIDE /opt: /opt is chowned to print-bridge, and a user must
@@ -195,7 +240,6 @@ else
   rm -f "${SUDOERS}.tmp"
 fi
 
-chown -R print-bridge:print-bridge "$INSTALL_DIR"
 systemctl start "$SERVICE"
 
 for _ in $(seq 1 15); do
@@ -205,9 +249,12 @@ for _ in $(seq 1 15); do
   # BEZ -f: /health zwraca 503 przy degraded (drukarka off, cupsd down), ale
   # body wciąż niesie wersję — z -f curl wyrzuca body i trap cofałby DOBRĄ
   # binarkę tylko dlatego, że drukarka była offline w oknie update'u.
-  if curl -sk --connect-timeout 5 --max-time 30 "https://localhost:${PORT}/api/v1/health" | grep -qF "\"version\":\"${TAG#v}\""; then
+  # Najpierw całe body, potem grep: w potoku z pipefail grep -q kończy się
+  # pierwszy i curl z SIGPIPE dawałby fałszywą porażkę.
+  health="$(curl -sk --connect-timeout 5 --max-time 30 "https://localhost:${PORT}/api/v1/health")" || health=""
+  if grep -qF "\"version\":\"${TAG#v}\"" <<<"$health"; then
     UPDATE_OK=1
-    rm -f "$BAK"
+    rm -f "$BAK" "$BACKEND_BAK"
     echo "=== $(date -Is) update to ${TAG} verified"
     exit 0
   fi

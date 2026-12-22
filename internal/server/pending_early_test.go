@@ -17,6 +17,7 @@ import (
 type pollHookPrinter struct {
 	submits int
 	onPoll  func()
+	state   int // stan joba; 0 = JobCompleted
 }
 
 func (p *pollHookPrinter) Reachable(context.Context) (bool, error)   { return true, nil }
@@ -28,6 +29,9 @@ func (p *pollHookPrinter) Submit(context.Context, []byte, int) (int, error) {
 func (p *pollHookPrinter) JobState(context.Context, int) (int, error) {
 	if p.onPoll != nil {
 		p.onPoll()
+	}
+	if p.state != 0 {
+		return p.state, nil
 	}
 	return printer.JobCompleted, nil
 }

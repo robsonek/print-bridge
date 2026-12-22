@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -34,7 +35,7 @@ func main() {
 
 	certPath := absUnder(exeDir, cfg.TLSCertPath)
 	keyPath := absUnder(exeDir, cfg.TLSKeyPath)
-	if err := tlsgen.EnsureCert(certPath, keyPath, []string{"localhost", "127.0.0.1", cfg.PrinterIP}); err != nil {
+	if err := tlsgen.EnsureCert(certPath, keyPath, certHosts()); err != nil {
 		log.Fatalf("tls: %v", err)
 	}
 
@@ -191,6 +192,26 @@ func writeTimeout(confirmTimeoutSec int) time.Duration {
 // domyślnego client_timeout klienta (120 s).
 func resetBudget(confirmTimeoutSec int) time.Duration {
 	return min(writeTimeout(confirmTimeoutSec)-10*time.Second, 100*time.Second)
+}
+
+// certHosts: nazwy i adresy tej maszyny, pod którymi klient łączy się z agentem.
+// Certyfikat powstaje tylko przy pierwszym starcie; istniejący zostaje bez zmian.
+func certHosts() []string {
+	hosts := []string{"localhost", "127.0.0.1"}
+	if h, err := os.Hostname(); err == nil && h != "" {
+		hosts = append(hosts, h)
+	}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		log.Printf("tls: interface addresses unavailable: %v", err)
+		return hosts
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.IP.IsGlobalUnicast() {
+			hosts = append(hosts, n.IP.String())
+		}
+	}
+	return hosts
 }
 
 // printBudget: górny limit całego druku — uzasadnienie przy ConfirmTimeout w main().

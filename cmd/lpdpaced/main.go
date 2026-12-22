@@ -105,6 +105,10 @@ func runWith(args []string, stdin io.Reader, stderr io.Writer) int {
 		len(payload), cfg.addr, cfg.queue, cfg.rateBps)
 	if err := client.Print(ctx, payload, jobID, user, title); err != nil {
 		fmt.Fprintf(stderr, "ERROR: %v\n", err)
+		if labelMayBePrinted(err, payload) {
+			fmt.Fprintln(stderr, "ERROR: część etykiet mogła wyjść — nie ponawiam joba (ryzyko duplikatów)")
+			return exitCancel
+		}
 		return exitCodeFor(err)
 	}
 	fmt.Fprintf(stderr, "INFO: print-server potwierdził odbiór %d B\n", len(payload))

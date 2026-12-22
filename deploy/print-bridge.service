@@ -11,8 +11,6 @@ WorkingDirectory=/opt/print-bridge
 ExecStart=/opt/print-bridge/print-bridge
 Restart=on-failure
 RestartSec=60
-StartLimitBurst=3
-StartLimitIntervalSec=86400
 StandardOutput=journal
 StandardError=journal
 

@@ -72,7 +72,9 @@ func Open(path string, ttlDays int) (*Store, error) {
 
 func (s *Store) Close() error { return s.db.Close() }
 
-// Get returns the record for key. Records older than TTL are treated as absent.
+// Get returns the record for key. Records older than TTL (or with a corrupt
+// created_at) are deleted and reported absent: zostawiony wiersz oddałby stary
+// created_at nowemu drukowi z tym kluczem, a retry po nim drukowałby duplikat.
 func (s *Store) Get(key string) (Record, bool, error) {
 	var (
 		r       Record
@@ -94,13 +96,18 @@ func (s *Store) Get(key string) (Record, bool, error) {
 		// created_at is corrupt / not RFC3339. Fail CLOSED: treat the row as
 		// expired/invalid so a malformed record cannot become an un-expiring,
 		// unremovable entry (it would otherwise skip the TTL gate forever).
-		return Record{}, false, nil
+		return Record{}, false, s.remove(key)
 	}
 	r.CreatedAt = t
 	if time.Since(t) > s.ttl {
-		return Record{}, false, nil
+		return Record{}, false, s.remove(key)
 	}
 	return r, true, nil
+}
+
+func (s *Store) remove(key string) error {
+	_, err := s.db.Exec(`DELETE FROM idempotency WHERE key = ?`, key)
+	return err
 }
 
 func (s *Store) SavePending(key, cupsJobID, fault string) error {

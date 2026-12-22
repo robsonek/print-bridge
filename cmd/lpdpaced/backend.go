@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/robsonek/print-bridge/internal/lpd"
 )
 
 // CUPS backend exit codes (cups/backend.h).
@@ -98,6 +100,15 @@ func buildPayload(data []byte, copies int) []byte {
 	return bytes.Repeat(data, copies)
 }
 
+// labelMayBePrinted: czy przed zerwaniem transferu poszła choć jedna kompletna
+// etykieta (^XZ). Silnik drukuje w trakcie odbioru, więc ponowienie całego joba
+// wydrukowałoby ją drugi raz. Agent widzi wtedy job przerwany, a retry kończy się
+// PRINT_UNCONFIRMED, czyli decyzją człowieka.
+func labelMayBePrinted(err error, payload []byte) bool {
+	var pe *lpd.PartialError
+	return errors.As(err, &pe) && bytes.Contains(bytes.ToUpper(payload[:pe.Sent]), []byte("^XZ"))
+}
+
 func exitCodeFor(err error) int {
 	switch {
 	case err == nil:
@@ -105,8 +116,8 @@ func exitCodeFor(err error) int {
 	case errors.Is(err, errConfig):
 		return exitStopQueue
 	default:
-		// Sieć/protokół: niekompletny job LPD print-server odrzuca (zweryfikowane
-		// na sprzęcie), więc ponowienie całości jest bezpieczne — cupsd ponowi.
+		// Sieć/protokół przed końcem pierwszej etykiety (labelMayBePrinted):
+		// ponowienie całości jest bezpieczne — cupsd ponowi.
 		return exitRetry
 	}
 }

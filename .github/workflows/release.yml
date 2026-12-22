@@ -18,6 +18,11 @@ jobs:
         with:
           go-version: 'stable'
           check-latest: true # najnowsza łatka Go, nie wersja z cache runnera
+      - name: Install poppler (for renderer tests)
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      # Bramka wydania: testy i znane luki w Go sprawdzane przed budową paczki.
+      - run: go test ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       - name: Build
         run: |
           VERSION="${GITHUB_REF_NAME#v}"

@@ -92,7 +92,7 @@ func (c *CUPSClient) JobState(ctx context.Context, jobID int) (int, error) {
 	req.Operation.Add(goipp.MakeAttribute("attributes-charset", goipp.TagCharset, goipp.String("utf-8")))
 	req.Operation.Add(goipp.MakeAttribute("attributes-natural-language", goipp.TagLanguage, goipp.String("en")))
 	req.Operation.Add(goipp.MakeAttribute("job-uri", goipp.TagURI, goipp.String(fmt.Sprintf("ipp://localhost/jobs/%d", jobID))))
-	req.Operation.Add(goipp.MakeAttribute("requested-attributes", goipp.TagKeyword, goipp.String("job-state")))
+	req.Operation.Add(goipp.MakeAttr("requested-attributes", goipp.TagKeyword, goipp.String("job-state"), goipp.String("job-state-reasons")))
 
 	resp, err := c.doIPP(ctx, req)
 	if err != nil {
@@ -110,14 +110,29 @@ func (c *CUPSClient) JobState(ctx context.Context, jobID int) (int, error) {
 		}
 		return 0, err
 	}
+	state, givenUp := 0, false
 	for _, g := range resp.Groups {
 		for _, a := range g.Attrs {
-			if a.Name == "job-state" && len(a.Values) > 0 {
+			switch {
+			case a.Name == "job-state" && len(a.Values) > 0:
 				if iv, ok := a.Values[0].V.(goipp.Integer); ok {
-					return int(iv), nil
+					state = int(iv)
+				}
+			case a.Name == "job-state-reasons":
+				for _, v := range a.Values {
+					givenUp = givenUp || v.V.String() == "canceled-at-device"
 				}
 			}
 		}
+	}
+	// Backend zrezygnował (CUPS_BACKEND_CANCEL, np. lpdpaced po zerwaniu w połowie
+	// druku): cupsd zgłasza canceled + canceled-at-device. To przerwanie, nie
+	// anulowanie przez człowieka.
+	if state == JobCanceled && givenUp {
+		return JobAborted, nil
+	}
+	if state != 0 {
+		return state, nil
 	}
 	return 0, ownErrorf("job-state not found in IPP response")
 }

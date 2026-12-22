@@ -74,8 +74,18 @@ cupsaccept "$QUEUE" || true
 
 id -u print-bridge >/dev/null 2>&1 || useradd --system --home "$INSTALL_DIR" --shell /usr/sbin/nologin print-bridge
 mkdir -p "$INSTALL_DIR/data"
+# Agent pisze tylko do data/; binarka i config należą do roota, żeby przejęty
+# agent nie mógł podmienić plików, których używa root (update-bridge.sh).
+chown root:root "$INSTALL_DIR"
+chmod 0755 "$INSTALL_DIR"
+for p in "$INSTALL_DIR/data" "$INSTALL_DIR/config.json"; do
+  if [ -L "$p" ]; then
+    echo "ERROR: ${p} jest dowiązaniem symbolicznym — przerywam" >&2
+    exit 1
+  fi
+done
 
-install -m 0755 ./print-bridge "$INSTALL_DIR/print-bridge"
+install -o root -g root -m 0755 ./print-bridge "$INSTALL_DIR/print-bridge"
 if [ -n "$INSTANCE" ]; then
   sed -e "s#/opt/print-bridge#${INSTALL_DIR}#g" \
       -e "s#^Description=.*#Description=print-bridge (instance ${INSTANCE})#" \
@@ -104,7 +114,9 @@ if [ ! -f "$CONFIG" ]; then
     -e "s#REPLACE_WITH_64_CHAR_TOKEN#${GEN_TOKEN}#" \
     "$CONFIG"
 fi
-chown -R print-bridge:print-bridge "$INSTALL_DIR"
+chown root:print-bridge "$CONFIG"
+chmod 0640 "$CONFIG"
+chown -R print-bridge:print-bridge "$INSTALL_DIR/data"
 
 # Self-update: the updater is ROOT-OWNED and OUTSIDE /opt (which is chowned to
 # print-bridge) — a user must never be able to rewrite a script it can sudo
