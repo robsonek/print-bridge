@@ -12,6 +12,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: 'stable'
+          check-latest: true # najnowsza łatka Go, nie wersja z cache runnera
       - name: Install poppler (for renderer tests)
         run: sudo apt-get update && sudo apt-get install -y poppler-utils
       - run: go vet ./...

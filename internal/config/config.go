@@ -41,6 +41,9 @@ type Config struct {
 	RenderWidthDots int `json:"render_width_dots"` // pdftoppm -scale-to-x target width (dots)
 }
 
+// templateToken: placeholder z deploy/config.json.template — publiczny w repo.
+const templateToken = "REPLACE_WITH_64_CHAR_TOKEN"
+
 func Default() Config {
 	return Config{
 		ListenPort:         9443,
@@ -112,6 +115,9 @@ func (c Config) Validate() error {
 	if c.PrintToken == "" {
 		return errors.New("print_token is required")
 	}
+	if c.PrintToken == templateToken {
+		return errors.New("print_token is still the config template placeholder; set a random secret")
+	}
 	if c.CUPSQueue == "" {
 		return errors.New("cups_queue is required")
 	}
@@ -127,6 +133,14 @@ func (c Config) Validate() error {
 	// main.go narrows this to uint8; 256 would wrap to 0 and print blank labels.
 	if c.RenderThreshold < 0 || c.RenderThreshold > 255 {
 		return fmt.Errorf("render_threshold %d out of range 0-255", c.RenderThreshold)
+	}
+	// ttl < 1: każdy rekord jest od razu wygasły, retry drukuje duplikat.
+	if c.IdempotencyTTLDays < 1 {
+		return fmt.Errorf("idempotency_ttl_days %d must be >= 1", c.IdempotencyTTLDays)
+	}
+	// confirm < 1: zero odpytań, każdy druk kończy się PRINT_TIMEOUT.
+	if c.ConfirmTimeoutSec < 1 {
+		return fmt.Errorf("confirm_timeout_sec %d must be >= 1", c.ConfirmTimeoutSec)
 	}
 	return nil
 }

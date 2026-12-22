@@ -77,7 +77,7 @@ func printPDF(t *testing.T, r Renderer) *apierr.Error {
 	t.Helper()
 	f := &fakeBackend{reachable: true, states: []int{JobCompleted}, hsOK: true}
 	p := &Printer{Reach: f, Sub: f, Poll: f, Probe: f, Render: r, ConfirmTimeoutPolls: 3}
-	_, e := p.Print(context.Background(), []byte("%PDF-1.4 etykieta"), 1)
+	_, e := p.Print(context.Background(), []byte("%PDF-1.4 etykieta"), 1, nil)
 	return e
 }
 
@@ -206,7 +206,7 @@ func submitViaLP(t *testing.T) *apierr.Error {
 	t.Helper()
 	f := &fakeBackend{reachable: true, states: []int{JobCompleted}, hsOK: true}
 	p := &Printer{Reach: f, Sub: NewCUPSClient("q"), Poll: f, Probe: f, Render: f, ConfirmTimeoutPolls: 3}
-	_, e := p.Print(context.Background(), []byte("^XA^XZ"), 1)
+	_, e := p.Print(context.Background(), []byte("^XA^XZ"), 1, nil)
 	return e
 }
 
@@ -236,7 +236,7 @@ func pollVia(t *testing.T, c *CUPSClient) *apierr.Error {
 	t.Helper()
 	f := &fakeBackend{reachable: true, hsOK: true}
 	p := &Printer{Reach: f, Sub: f, Poll: c, Probe: f, Render: f, ConfirmTimeoutPolls: 3}
-	_, e := p.Print(context.Background(), []byte("^XA^XZ"), 1)
+	_, e := p.Print(context.Background(), []byte("^XA^XZ"), 1, nil)
 	return e
 }
 
@@ -297,7 +297,7 @@ func TestLeakIPPNoJobState(t *testing.T) { // T10a
 func TestLeakHSProbeError(t *testing.T) { // T12
 	logs := captureLog(t)
 	f := &fakeBackend{reachable: true, states: []int{JobCompleted}, hsErr: errors.New("dial tcp 192.0.2.75:9100: SEKRET-HSERR")}
-	_, e := newPrinter(f).Print(context.Background(), []byte("^XA^XZ"), 1)
+	_, e := newPrinter(f).Print(context.Background(), []byte("^XA^XZ"), 1, nil)
 	assertW1(t, e, logs, apierr.CodePrinterOffline, 503, "printer unreachable during ~HS verification", "SEKRET-HSERR")
 }
 

@@ -155,13 +155,15 @@ trap rollback_on_failure EXIT
 # file, so the local file MUST be named $ASSET (not agent.tar.gz) or the check
 # fails to find the file. (Bug #24-regression: downloading as agent.tar.gz made
 # every legitimate update abort at the checksum step.)
-curl -fsSL "$URL" -o "$TMP/$ASSET"
+# Limity czasu: zawieszony curl trzymałby update.lock, a agent odpowiadałby 409
+# na każdą kolejną aktualizację.
+curl -fsSL --connect-timeout 10 --max-time 300 "$URL" -o "$TMP/$ASSET"
 # #24: sha256 verification is MANDATORY, fail-closed. A missing/failed checksum
 # download (no `|| true`) or a mismatch aborts the update via `set -e` BEFORE the
 # binary is ever installed. The .sha256 is co-located with the tarball on the same
 # HTTPS host, so this guards against a corrupted/truncated download (NOT active
 # tampering — that would need an out-of-band signature, a separate larger change).
-curl -fsSL "${URL}.sha256" -o "$TMP/${ASSET}.sha256"
+curl -fsSL --connect-timeout 10 --max-time 60 "${URL}.sha256" -o "$TMP/${ASSET}.sha256"
 (cd "$TMP" && sha256sum -c "${ASSET}.sha256")
 
 tar -xzf "$TMP/$ASSET" -C "$TMP"
@@ -203,7 +205,7 @@ for _ in $(seq 1 15); do
   # BEZ -f: /health zwraca 503 przy degraded (drukarka off, cupsd down), ale
   # body wciąż niesie wersję — z -f curl wyrzuca body i trap cofałby DOBRĄ
   # binarkę tylko dlatego, że drukarka była offline w oknie update'u.
-  if curl -sk "https://localhost:${PORT}/api/v1/health" | grep -qF "\"version\":\"${TAG#v}\""; then
+  if curl -sk --connect-timeout 5 --max-time 30 "https://localhost:${PORT}/api/v1/health" | grep -qF "\"version\":\"${TAG#v}\""; then
     UPDATE_OK=1
     rm -f "$BAK"
     echo "=== $(date -Is) update to ${TAG} verified"

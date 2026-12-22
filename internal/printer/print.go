@@ -43,7 +43,11 @@ type Result struct {
 	CUPSJobID string `json:"cups_job_id"`
 }
 
-func (p *Printer) Print(ctx context.Context, data []byte, copies int) (Result, *apierr.Error) {
+// Print renders (PDF), submits and confirms one job. onSubmitted (nil = brak)
+// dostaje wynik z samym id joba ZARAZ po przyjęciu przez CUPS, przed
+// odpytywaniem: wołający utrwala go, żeby restart agenta w trakcie
+// potwierdzania nie skończył się duplikatem przy retry.
+func (p *Printer) Print(ctx context.Context, data []byte, copies int, onSubmitted func(Result)) (Result, *apierr.Error) {
 	switch Sniff(data) {
 	case FormatZPL:
 		// passthrough
@@ -70,6 +74,10 @@ func (p *Printer) Print(ctx context.Context, data []byte, copies int) (Result, *
 	if err != nil {
 		log.Printf("print: lp submit failed: %v", err)
 		return Result{}, apierr.New(apierr.CodeCUPSUnavailable, publicMessage("lp submit failed", err), 503)
+	}
+
+	if onSubmitted != nil {
+		onSubmitted(Result{CUPSJobID: strconv.Itoa(jobID)})
 	}
 
 	// Scale the confirm budget by label count: a multi-parcel job prints serially
