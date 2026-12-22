@@ -126,3 +126,7 @@ Kolejka agenta jest statyczna, discovery zbędne:
 - `poppler-utils` (`pdftoppm`/`pdfinfo`) — ścieżka PDF (preferowana dla rynku
   PL: wbudowany font emulacji ZPL nie ma polskich glifów)
 - drukarka w emulacji ZPL (CEZD zatrzaskuje język po pierwszym `^XA`)
+
+## Licencja
+
+[MIT](LICENSE)
