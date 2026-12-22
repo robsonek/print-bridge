@@ -29,6 +29,13 @@ type RenderOptions struct {
 	MarginX, MarginY int   // ^FO left/top margin
 }
 
+// Limity na plik, który przeszedł guard szerokości: raster rośnie z wysokością
+// strony i liczbą stron, więc bez nich mały PDF potrafi zająć całą pamięć.
+const (
+	maxPDFPages   = 50
+	maxPageAspect = 10 // długość do szerokości wydruku; etykieta A6 ma ~1,4
+)
+
 // PDFRenderer rasterizes a PDF to ZPL ^GF via poppler's pdftoppm. Native Go PDF
 // rendering would require CGO; exec keeps the binary CGO-free.
 type PDFRenderer struct {
@@ -132,6 +139,9 @@ func (r *PDFRenderer) PDFToZPL(ctx context.Context, pdf []byte) ([]byte, error) 
 				return nil, ownErrorf("pdfinfo reports %d pages but enumerated %d (invalid PDF?)", n, len(geoms))
 			}
 		}
+		if len(geoms) > maxPDFPages {
+			return nil, ownErrorf("PDF has %d pages, limit is %d", len(geoms), maxPDFPages)
+		}
 		limit := 1.4 * float64(r.opt.WidthMM)
 		rotate = make([]bool, len(geoms))
 		for i, g := range geoms {
@@ -142,6 +152,12 @@ func (r *PDFRenderer) PDFToZPL(ctx context.Context, pdf []byte) ([]byte, error) 
 				rotate[i] = true
 			default:
 				return nil, ownErrorf("PDF page %d is %.0fx%.0fmm, exceeding the %dmm roll in both orientations — MediaBox likely A4 not A6 (allegro-api#10120)", i+1, w, h, r.opt.WidthMM)
+			}
+			if rotate[i] {
+				w, h = h, w
+			}
+			if w <= 0 || h > maxPageAspect*w {
+				return nil, ownErrorf("PDF page %d is too long for a label (%.0fx%.0fmm)", i+1, w, h)
 			}
 		}
 	}

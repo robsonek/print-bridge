@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"sync"
 	"testing"
 )
@@ -18,7 +19,7 @@ func TestKeyLockSerializesSameKey(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			unlock := kl.Lock("same")
+			unlock, _ := kl.Lock(context.Background(), "same")
 			defer unlock()
 			mu.Lock()
 			inside++
@@ -41,8 +42,8 @@ func TestKeyLockSerializesSameKey(t *testing.T) {
 // Different keys do not block each other and entries are cleaned up.
 func TestKeyLockDistinctKeysAndCleanup(t *testing.T) {
 	kl := NewKeyLock()
-	u1 := kl.Lock("a")
-	u2 := kl.Lock("b") // must not deadlock on a different key
+	u1, _ := kl.Lock(context.Background(), "a")
+	u2, _ := kl.Lock(context.Background(), "b") // must not deadlock on a different key
 	u1()
 	u2()
 

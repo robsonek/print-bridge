@@ -14,6 +14,7 @@ func (a *idemAdapter) Get(key string) (StoreRecord, bool, error) {
 	}
 	return StoreRecord{ResponseJSON: r.ResponseJSON, CUPSJobID: r.CUPSJobID, Terminal: r.Terminal, Fault: r.Fault}, true, nil
 }
+func (a *idemAdapter) CheckWritable() error { return a.s.CheckWritable() }
 func (a *idemAdapter) SavePending(key, job, fault string) error {
 	return a.s.SavePending(key, job, fault)
 }

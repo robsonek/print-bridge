@@ -78,7 +78,7 @@ while IFS= read -r p; do
 done < <(grep -oE '"(idempotency_db|tls_cert_path|tls_key_path)"[[:space:]]*:[[:space:]]*"[^"]*"' "$INSTALL_DIR/config.json" 2>/dev/null | sed -E 's/.*"([^"]*)"$/\1/')
 
 apt-get update
-apt-get install -y cups cups-client poppler-utils ufw openssl
+apt-get install -y cups cups-client poppler-utils ufw openssl sudo curl
 
 # Paced LPD backend: the XP-423B print-server (10/100, Ethernut) drops segments
 # when a GbE sender bursts >40-60 KB/s; Linux then backs off retransmissions and

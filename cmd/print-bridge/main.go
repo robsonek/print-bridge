@@ -64,7 +64,9 @@ func main() {
 		MarginY:         cfg.MarginYDots,
 	})
 
+	gate := &printer.ActivityGate{} // reset nie wejdzie w druk ani druk w reset
 	p := &printer.Printer{
+		Gate:  gate,
 		Reach: reach, Sub: cups, Poll: cups, Probe: probe, Render: render,
 		PollInterval: time.Second, ConfirmTimeoutPolls: cfg.ConfirmTimeoutSec,
 	}
@@ -72,7 +74,7 @@ func main() {
 	// Recovery print-servera: panel HTTP (status.cgi / function.cgi) jest
 	// niezależny od respondera 9100 i działa w każdym trybie języka.
 	panel := &printer.WebPanel{BaseURL: fmt.Sprintf("http://%s", cfg.PrinterIP)}
-	resetter := &printer.PrinterResetter{Panel: panel, Probe: probe, PollInterval: 2 * time.Second, MaxPolls: 15}
+	resetter := &printer.PrinterResetter{Gate: gate, Panel: panel, Probe: probe, PollInterval: 2 * time.Second, MaxPolls: 15}
 	// Watchdog: samonaprawa zawieszonego ~HS (sygnatura: transport-erry przy
 	// żywym TCP; guardy: Ready-not-Printing, rate-limit) — zaobserwowane i
 	// zweryfikowane na sprzęcie 2026-06-07.

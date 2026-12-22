@@ -81,6 +81,7 @@ func (m *memStore) Get(k string) (StoreRecord, bool, error) {
 	}
 	return StoreRecord{}, false, nil
 }
+func (m *memStore) CheckWritable() error { return nil }
 func (m *memStore) SavePending(k, job, fault string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
