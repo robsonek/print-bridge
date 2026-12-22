@@ -134,4 +134,28 @@ check "dowiązanie: exit != 0" [ "$RC" != 0 ]
 check "dowiązanie: nic nie uruchomione" [ ! -s "$W/systemctl.log" ]
 check "dowiązanie: plik roota nietknięty" owner_is /victim "root:root 600"
 
+echo "== instalator: dowiązanie podstawione w trakcie apt-get"
+cp "$SRC/install-debian.sh" "$SRC/print-bridge.service" "$SRC/config.json.template" "$W/pkg/"
+for f in lpadmin cupsenable cupsaccept ufw; do stub "$f" <<'S'
+#!/bin/sh
+S
+done
+stub apt-get <<'S'
+#!/bin/sh
+[ "$1" = install ] || exit 0
+cd /opt/print-bridge && runuser -u print-bridge -- sh -c "mv $PLANT orig && ln -s $TARGET $PLANT"
+S
+mkdir -p /etc/systemd/system # brak w minimalnym obrazie; bez tego instalator pada wcześniej
+mkdir -m 700 /victim-dir
+for f in config.json data; do
+  export PLANT="$f" TARGET=/victim
+  [ "$f" = data ] && TARGET=/victim-dir
+  legacy; (cd "$W/pkg" && bash ./install-debian.sh 10.0.0.9 q 10.0.0.0/8) > "$W/out" 2>&1; RC=$?
+  check "$f: podstawione" [ -L "$DIR/$f" ]
+  check "$f: odmowa z powodu dowiązania" grep -q "$DIR/$f jest dowiązaniem" "$W/out"
+  check "$f: exit != 0" [ "$RC" != 0 ]
+  check "$f: plik roota nietknięty" owner_is /victim "root:root 600"
+  check "$f: katalog roota nietknięty" owner_is /victim-dir "root:root 700"
+done
+
 echo; [ "$FAILS" = 0 ] && echo "OK" || { echo "FAILS=$FAILS; ostatnie wyjście:"; tail -5 "$W/out"; exit 1; }
