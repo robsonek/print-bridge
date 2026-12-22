@@ -56,12 +56,16 @@ UNIT_PATH="/etc/systemd/system/${SERVICE}.service"
 # Ponowna instalacja: te same warunki co w update-bridge.sh, sprawdzone przed
 # jakąkolwiek zmianą. Agent pisze tylko do data/, więc baza albo certyfikat w innym
 # miejscu katalogu instalacji przestałyby działać po zmianie właściciela.
-for p in "$INSTALL_DIR" "$INSTALL_DIR/data" "$INSTALL_DIR/config.json"; do
-  if [ -L "$p" ]; then
-    echo "ERROR: ${p} jest dowiązaniem symbolicznym — przerywam bez zmian" >&2
-    exit 1
-  fi
-done
+reject_symlinks() {
+  local p
+  for p in "$INSTALL_DIR" "$INSTALL_DIR/data" "$INSTALL_DIR/config.json"; do
+    if [ -L "$p" ]; then
+      echo "ERROR: ${p} jest dowiązaniem symbolicznym — przerywam" >&2
+      exit 1
+    fi
+  done
+}
+reject_symlinks
 while IFS= read -r p; do
   case "$p" in
     *..*) ;;
@@ -98,6 +102,9 @@ mkdir -p "$INSTALL_DIR/data"
 # agent nie mógł podmienić plików, których używa root (update-bridge.sh).
 chown root:root "$INSTALL_DIR"
 chmod 0755 "$INSTALL_DIR"
+# Ponownie, bo do tej chwili (także przez całe apt-get) stary agent mógł jeszcze
+# podstawić dowiązanie; od teraz katalog należy do roota i już nie może.
+reject_symlinks
 
 install -o root -g root -m 0755 ./print-bridge "$INSTALL_DIR/print-bridge"
 if [ -n "$INSTANCE" ]; then
